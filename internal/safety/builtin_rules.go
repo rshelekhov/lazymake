@@ -472,6 +472,50 @@ var BuiltinRules = []Rule{
 		Description: "Deploys or applies infrastructure changes. May affect running systems.",
 		Suggestion:  "Review changes with plan/diff first. Verify target environment. Consider using staging before production.",
 	},
+
+	{
+		ID:       "digitalocean-destructive",
+		Severity: SeverityCritical,
+		Patterns: []string{
+			`doctl\s+compute\s+droplet\s+delete`,
+			`doctl\s+kubernetes\s+cluster\s+delete`,
+			`doctl\s+databases\s+delete`,
+		},
+		Description: "Deletes DigitalOcean droplets, Kubernetes clusters, or managed databases. This destroys cloud infrastructure and data permanently.",
+		Suggestion:  "Verify resource IDs with 'doctl compute droplet list' and confirm active context with 'doctl auth list' first.",
+	},
+
+	{
+		ID:       "influxdb-delete",
+		Severity: SeverityCritical,
+		Patterns: []string{
+			`influx\s+delete\b`,
+			`influx\s+bucket\s+delete\b`,
+		},
+		Description: "Deletes time-series data or buckets from InfluxDB. Deleted points and buckets cannot be recovered without a backup.",
+		Suggestion:  "Verify bucket and time range before deleting. Take a backup with 'influx backup' first.",
+	},
+
+	{
+		ID:       "composer-global-remove",
+		Severity: SeverityWarning,
+		Patterns: []string{
+			`composer\s+global\s+remove`,
+		},
+		Description: "Removes globally installed PHP packages via Composer. May break global CLI tools.",
+		Suggestion:  "Check installed global packages with 'composer global show' before removing.",
+	},
+
+	{
+		ID:       "svn-hg-destructive",
+		Severity: SeverityWarning,
+		Patterns: []string{
+			`svn\s+delete\b`,
+			`hg\s+strip\b`,
+		},
+		Description: "Deletes Subversion paths or strips Mercurial changesets from repository history.",
+		Suggestion:  "Verify target paths or revisions before running. Keep a backup bundle before stripping history.",
+	},
 }
 
 // GetBuiltinRuleByID returns a built-in rule by its ID, or nil if not found
