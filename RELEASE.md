@@ -1,125 +1,48 @@
-# Release Process
+# Releasing lazymake
 
-This document explains how to set up and use the automated release system for lazymake.
+Pushing a `v*` tag triggers the [release workflow](.github/workflows/release.yml). GoReleaser publishes the archives, packages and checksums to GitHub Releases. A separate step updates the existing formula in [rshelekhov/homebrew-tap](https://github.com/rshelekhov/homebrew-tap). Homebrew Core maintains its own formula.
 
-## Initial Setup (One-time)
+## Before tagging
 
-### 1. Create Homebrew Tap Repository
+1. Prepare a release PR with the version and date in [CHANGELOG.md](CHANGELOG.md). Check the installation instructions and examples in [README.md](README.md).
+2. Verify that CI passes. Test the release locally with Go, GNU Make, GoReleaser v2 and Ruby with ERB. Use a clean checkout because the snapshot replaces `dist/` and runs `go mod tidy`.
 
-Create a new GitHub repository named `homebrew-tap` in your account:
-```bash
-# On GitHub, create repository: rshelekhov/homebrew-tap
-```
-
-### 2. Set Up GitHub Secrets
-
-Go to your `lazymake` repository settings → Secrets and variables → Actions, and add:
-
-- `HOMEBREW_TAP_GITHUB_TOKEN`: A GitHub Personal Access Token with `repo` scope
-  - Go to GitHub Settings → Developer settings → Personal access tokens → Tokens (classic)
-  - Generate new token with `repo` scope
-  - Add it as a repository secret
-
-### 3. Install GoReleaser (for local testing)
-
-```bash
-# macOS
-brew install goreleaser
-
-# Linux
-go install github.com/goreleaser/goreleaser@latest
-```
-
-## Making a Release
-
-### 1. Test locally first
-```bash
-# Test the release process without publishing
+```sh
+make test
+goreleaser check
 make snapshot
-
-# This creates a dist/ folder with all build artifacts
-# Check that binaries work correctly
-./dist/lazymake_darwin_amd64_v1/lazymake --help
+(cd dist && shasum -a 256 -c checksums.txt)
 ```
 
-### 2. Create and push a version tag
-```bash
-# Make sure all changes are committed
-git add .
-git commit -m "Prepare for release"
+The snapshot builds archives for macOS, Linux and Windows on amd64 and arm64, plus Linux deb, rpm and apk packages. It renders and syntax-checks `dist/lazymake.rb` without publishing anything. The snapshot version is based on the last tag. Its download URLs are for inspection only.
 
-# Create a tag (use semantic versioning)
-git tag -a v0.1.0 -m "Release v0.1.0"
+Run the binary for your platform. For example, on Apple Silicon you can use the following commands.
 
-# Push the tag to GitHub
-git push origin v0.1.0
+```sh
+bin=dist/lazymake_darwin_arm64_v8.0/lazymake
+"$bin" --version
+"$bin" list -f Makefile --json
+"$bin" explain build -f Makefile --json
+"$bin" check -f examples/dangerous.mk --fail-on none
 ```
 
-### 3. Automatic release happens
+## Publish
 
-Once you push the tag, GitHub Actions will:
-1. Build binaries for Linux, macOS, Windows (amd64 and arm64)
-2. Create .deb, .rpm, and .apk packages
-3. Upload everything to GitHub Releases
-4. Update the Homebrew tap with the new formula
+After merging the release PR, confirm the version and release date on the intended commit. Set `tag` to the new version and push only that tag.
 
-### 4. Verify the release
+```sh
+git switch main
+git pull --ff-only origin main
+git log -1 --oneline
+tag=v0.6.0
+git tag -a "$tag" -m "Release $tag"
+git push origin "$tag"
+```
 
-- Check GitHub Actions tab for workflow status
-- Check GitHub Releases page for published release
-- Check `homebrew-tap` repository for updated formula
-- Test installation:
-  ```bash
-  brew install rshelekhov/tap/lazymake
-  lazymake --version
-  ```
+The workflow uses `GITHUB_TOKEN` to publish the release. Only the tap update step uses `HOMEBREW_TAP_GITHUB_TOKEN`, which needs permission to read and write contents in `rshelekhov/homebrew-tap`.
 
-## What Gets Published
+## Verify
 
-When you create a release, GoReleaser automatically creates:
-
-1. **Binaries** for:
-   - Linux (amd64, arm64)
-   - macOS (amd64, arm64)
-   - Windows (amd64, arm64)
-
-2. **Packages**:
-   - `.deb` (Debian/Ubuntu)
-   - `.rpm` (RedHat/Fedora/CentOS)
-   - `.apk` (Alpine)
-
-3. **Homebrew Formula**:
-   - Automatically pushed to `rshelekhov/homebrew-tap`
-   - Users can install with `brew install rshelekhov/tap/lazymake`
-
-4. **Archive files**:
-   - `.tar.gz` for Linux/macOS
-   - `.zip` for Windows
-
-## Troubleshooting
-
-### Release fails on GitHub Actions
-- Check that `HOMEBREW_TAP_GITHUB_TOKEN` secret is set correctly
-- Verify the token has `repo` scope
-- Check that `homebrew-tap` repository exists
-
-### Homebrew formula not updated
-- Ensure the GitHub token has write access to `homebrew-tap` repository
-- Check GoReleaser logs in GitHub Actions
-
-### Local snapshot build fails
-- Run `go mod tidy` to ensure dependencies are correct
-- Check that GoReleaser is installed: `goreleaser --version`
-
-## Release Checklist
-
-- [ ] All tests pass: `make test`
-- [ ] Local snapshot works: `make snapshot`
-- [ ] CHANGELOG updated (if you have one)
-- [ ] README updated with correct version numbers
-- [ ] Version tag follows semantic versioning (v0.1.0, v1.2.3, etc.)
-- [ ] Tag pushed to GitHub: `git push origin v0.1.0`
-- [ ] GitHub Actions workflow completed successfully
-- [ ] Release appears on GitHub Releases page
-- [ ] Homebrew formula updated in tap repository
-- [ ] Installation tested: `brew install rshelekhov/tap/lazymake`
+- Check the [workflow run](https://github.com/rshelekhov/lazymake/actions/workflows/release.yml) and [release assets](https://github.com/rshelekhov/lazymake/releases). Compare the binary's `--version` output with the tag without its leading `v`.
+- Check the four URLs and SHA-256 values in `Formula/lazymake.rb` in the tap. On a clean machine, run `brew install rshelekhov/tap/lazymake` and `brew test rshelekhov/tap/lazymake`.
+- If updating the tap fails after publication, check the existing release first. Compare the published checksums with the archives used to generate the formula. Fix the tap credentials or formula separately and leave the published tag in place.

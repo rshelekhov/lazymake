@@ -20,7 +20,7 @@ builds:
       - -s -w -X github.com/rshelekhov/lazymake/version.Version={{.Version}}
 
 archives:
-  - format: tar.gz
+  - formats: [tar.gz]
     name_template: >-
       {{ .ProjectName }}_
       {{- .Version }}_
@@ -30,7 +30,7 @@ archives:
       {{- else }}{{ .Arch }}{{ end }}
     format_overrides:
       - goos: windows
-        format: zip
+        formats: [zip]
     files:
       - README.md
       - LICENSE*
@@ -69,29 +69,13 @@ release:
   footer: |
     **Full Changelog**: https://github.com/rshelekhov/lazymake/compare/{{ .PreviousTag }}...{{ .Tag }}
 
-# Homebrew tap
-brews:
-  - name: lazymake
-    repository:
-      owner: rshelekhov
-      name: homebrew-tap
-      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
-    directory: Formula
-    homepage: https://github.com/rshelekhov/lazymake
-    description: "A beautiful TUI for running Makefile targets"
-    license: MIT
-    install: |
-      bin.install "lazymake"
-    test: |
-      system "#{bin}/lazymake --version"
-
-# Linux packages (.deb and .rpm)
+# Linux packages (.deb, .rpm and .apk)
 nfpms:
   - id: packages
     package_name: lazymake
     homepage: https://github.com/rshelekhov/lazymake
-    description: "A beautiful TUI for running Makefile targets"
-    maintainer: rshelekhov <your-email@example.com>
+    description: "Inspect Makefiles from the command line and run targets in a terminal UI"
+    maintainer: Roman Shelekhov <me@rshelekhov.com>
     license: MIT
     formats:
       - deb

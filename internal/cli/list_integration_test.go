@@ -23,10 +23,11 @@ func writeFixture(t *testing.T, dir, name, contents string) {
 
 type cliBinary string
 
-func buildCLIBinary(t *testing.T) cliBinary {
+func buildCLIBinary(t *testing.T, buildFlags ...string) cliBinary {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "lazymake.exe")
-	build := exec.Command("go", "build", "-o", bin, "../../cmd/lazymake")
+	args := append([]string{"build", "-o", bin}, buildFlags...)
+	build := exec.Command("go", append(args, "../../cmd/lazymake")...)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("building lazymake: %v\n%s", err, out)
 	}
@@ -62,6 +63,25 @@ func (bin cliBinary) run(t *testing.T, dir string, wantCode int, args ...string)
 		t.Fatalf("expected a single diagnostic, got stdout %q, stderr %q", stdout.String(), stderr.String())
 	}
 	return stderr.String()
+}
+
+func TestVersionCLI(t *testing.T) {
+	bin := buildCLIBinary(t, "-ldflags", "-X github.com/rshelekhov/lazymake/version.Version=1.2.3-test")
+	const want = "lazymake version 1.2.3-test\n"
+	t.Run("clean output on a terminal", func(t *testing.T) {
+		got := runOnTTY(t, string(bin), "--version")
+		if strings.ReplaceAll(string(got), "\r\n", "\n") != want {
+			t.Fatalf("unexpected terminal output: %q", got)
+		}
+	})
+	dir := t.TempDir()
+	writeFixture(t, dir, configName, "invalid: [")
+	t.Setenv("PATH", t.TempDir())
+	for _, flag := range []string{"--version", "-v"} {
+		if got := bin.run(t, dir, 0, flag); got != want {
+			t.Errorf("%s: got %q, want %q", flag, got, want)
+		}
+	}
 }
 
 func TestListCLI(t *testing.T) {
@@ -236,8 +256,16 @@ build: ; touch inline-ran # private
 	})
 }
 
-// Pipes alone cannot expose terminal queries emitted during package initialization.
 func testJSONOnTTY(t *testing.T, bin string, args ...string) {
+	t.Helper()
+	if out := runOnTTY(t, bin, append(args, "--json")...); !json.Valid(out) {
+		t.Fatalf("expected only JSON on a terminal, got %q", out)
+	}
+}
+
+// Pipes alone cannot expose terminal queries emitted during package initialization.
+func runOnTTY(t *testing.T, bin string, args ...string) []byte {
+	t.Helper()
 	script, err := exec.LookPath("script")
 	if err != nil {
 		t.Skip("script is unavailable")
@@ -252,12 +280,12 @@ func testJSONOnTTY(t *testing.T, bin string, args ...string) {
 	switch runtime.GOOS {
 	case "darwin":
 		argv := append([]string{"-q", os.DevNull, bin, "-f", "Makefile"}, args...)
-		cmd = exec.CommandContext(ctx, script, append(argv, "--json")...)
+		cmd = exec.CommandContext(ctx, script, argv...)
 	case "linux":
 		t.Setenv("SHELL", "/bin/sh")
 		t.Setenv("LAZYMAKE_TEST_BIN", bin)
 		t.Setenv("LAZYMAKE_TEST_ARGS", strings.Join(args, " "))
-		cmd = exec.CommandContext(ctx, script, "-qec", `exec "$LAZYMAKE_TEST_BIN" -f Makefile $LAZYMAKE_TEST_ARGS --json`, os.DevNull)
+		cmd = exec.CommandContext(ctx, script, "-qec", `exec "$LAZYMAKE_TEST_BIN" -f Makefile $LAZYMAKE_TEST_ARGS`, os.DevNull)
 	default:
 		t.Skip("unsupported script syntax")
 	}
@@ -267,9 +295,10 @@ func testJSONOnTTY(t *testing.T, bin string, args ...string) {
 		t.Fatal(err)
 	}
 	out, err := cmd.CombinedOutput()
-	if err != nil || !json.Valid(out) {
-		t.Fatalf("expected only JSON on a terminal, got %q (%v)", out, err)
+	if err != nil {
+		t.Fatalf("command failed on a terminal: %v, output %q", err, out)
 	}
+	return out
 }
 
 func TestListInputs(t *testing.T) {

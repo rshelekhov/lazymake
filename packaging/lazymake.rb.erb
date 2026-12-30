@@ -1,0 +1,36 @@
+<%
+require "digest"
+require "json"
+
+metadata = JSON.parse(File.read("dist/metadata.json"))
+tag = metadata.fetch("tag")
+version = metadata.fetch("version")
+raise "Invalid release metadata" unless [tag, version].all? { |s| s.match?(/\Av?\d[\w.+-]*\z/) }
+-%>
+# Generated from rshelekhov/lazymake/packaging/lazymake.rb.erb
+class Lazymake < Formula
+  desc "Inspect Makefiles from the command line and run targets in a terminal UI"
+  homepage "https://github.com/rshelekhov/lazymake"
+  version "<%= version %>"
+  license "MIT"
+<% { "macos" => "Darwin", "linux" => "Linux" }.each do |platform, os| -%>
+
+  on_<%= platform %> do
+<% { "arm" => "arm64", "intel" => "x86_64" }.each do |cpu, arch| -%>
+<% archive = "lazymake_#{version}_#{os}_#{arch}.tar.gz" -%>
+    on_<%= cpu %> do
+      url "https://github.com/rshelekhov/lazymake/releases/download/<%= tag %>/<%= archive %>"
+      sha256 "<%= Digest::SHA256.file(File.join("dist", archive)).hexdigest %>"
+    end
+<% end -%>
+  end
+<% end -%>
+
+  def install
+    bin.install "lazymake"
+  end
+
+  test do
+    assert_equal "lazymake version #{version}", shell_output("#{bin}/lazymake --version").strip
+  end
+end
