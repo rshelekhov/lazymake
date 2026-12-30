@@ -252,7 +252,11 @@ Safety checks are enabled by default because:
 
 ## Dry-Run Mode
 
-Sometimes you want to know what `make <target>` would do *before* committing to it — especially in unfamiliar repositories or before running cleanup or deployment targets. Dry-run mode launches lazymake in a session-wide preview state: every target you select is invoked with `make -n`, which prints the recipe commands without executing them.
+In a trusted project, use dry-run mode to preview a cleanup or deployment
+target. The TUI invokes `make -n` for each selected target.
+
+For an unfamiliar repository, start with [`lazymake list`](../guides/list.md)
+or `lazymake list --json`. Both inspect the Makefile without invoking Make.
 
 **Activate via CLI:**
 
@@ -283,11 +287,12 @@ A bold `DRY-RUN` badge appears at the left of the status bar in the target list,
 
 **Interaction with safety confirmation:**
 
-Dangerous targets still display the confirmation dialog before dry-run execution. While `make -n` cannot itself trigger destructive commands, the confirmation step protects against misreading a recipe — for example, a target that uses `$(shell ...)` (which `make -n` *does* evaluate) or a misclassified rule.
+Dangerous targets still display the confirmation dialog before a dry run.
+Make can evaluate `$(shell ...)` while reading the file, including during
+TUI variable expansion before you select a target.
 
 **When to use it:**
 
-- Exploring a new repository without fear of side effects
 - Verifying that variables expand to the values you expect before a real run
 - Sanity-checking a deployment or migration target before committing to it
 - Onboarding teammates by walking them through what each target actually does

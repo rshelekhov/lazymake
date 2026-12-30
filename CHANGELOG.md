@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- [`lazymake list`](docs/guides/list.md) prints target names and descriptions without invoking make. Use `--json` for versioned output with dependencies and pattern rules.
+
+### Fixed
+
+- Inline recipes following `;` are kept separate from target descriptions and dependencies.
+
 ## [0.5.0] - 2026-11-13
 
 This is the last planned feature release: lazymake is now feature-frozen. It keeps working and existing releases stay available, but no new features are planned.

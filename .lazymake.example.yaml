@@ -13,8 +13,8 @@
 # When empty, lazymake searches in GNU make order: GNUmakefile → makefile → Makefile
 # makefile: Makefile
 
-# Dry-run mode: pass -n to make so commands are printed but not executed.
-# Useful for previewing what `make <target>` would do in unfamiliar repositories.
+# Dry-run mode uses make -n to preview commands in trusted projects.
+# Use lazymake list for static inspection without invoking make.
 # When enabled, history, exports, and shell integration entries are skipped.
 # CLI flag --dry-run overrides this value.
 # Default: false

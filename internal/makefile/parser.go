@@ -3,6 +3,7 @@ package makefile
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 )
@@ -42,106 +43,96 @@ func Parse(filename string) ([]Target, error) {
 		return nil, fmt.Errorf("failed to open Makefile: %w", err)
 	}
 	defer file.Close()
+	return ParseReader(file)
+}
 
-	var targets []Target
-	var lastComment commentInfo
-	var currentTargets []*Target
-	var recipeLines []string
-	var defineDepth int
-
-	scanner := bufio.NewScanner(file)
+// ParseReader inspects an already opened Makefile without evaluating it.
+func ParseReader(r io.Reader) ([]Target, error) {
+	p := parser{prefix: "\t"}
+	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
-		line := scanner.Text()
-		trimmed := strings.TrimSpace(line)
-
-		// Handle define/endef blocks
-		if isDefineStart(line) {
-			commitCurrentTargets(currentTargets, recipeLines)
-			currentTargets = nil
-			recipeLines = nil
-			lastComment = commentInfo{}
-			defineDepth++
-			continue
-		}
-		if isDefineEnd(line) {
-			if defineDepth > 0 {
-				defineDepth--
-			}
-			continue
-		}
-		if defineDepth > 0 {
-			continue // Skip all content inside define blocks
-		}
-
-		// Empty line: commit and reset
-		if trimmed == "" {
-			commitCurrentTargets(currentTargets, recipeLines)
-			currentTargets = nil
-			recipeLines = nil
-			lastComment = commentInfo{}
-			continue
-		}
-
-		// Recipe line (starts with tab)
-		if after, ok := strings.CutPrefix(line, "\t"); ok {
-			if len(currentTargets) > 0 {
-				recipeLines = append(recipeLines, after)
-			}
-			continue
-		}
-
-		// Check for comment
-		if comment, commentType, found := parseCommentLine(trimmed); found {
-			commitCurrentTargets(currentTargets, recipeLines)
-			currentTargets = nil
-			recipeLines = nil
-			lastComment = commentInfo{
-				text:        comment,
-				commentType: commentType,
-			}
-			continue
-		}
-
-		// Check for target definition
-		// Skip variable assignments (e.g., VAR := value, VAR = value, VAR ?= value, VAR += value)
-		if strings.Contains(line, ":") && !strings.HasPrefix(line, "\t") && !isVariableAssignment(line) {
-			currentTargets = processTargetLine(
-				line, &targets, currentTargets, recipeLines, lastComment)
-			recipeLines = nil
-			lastComment = commentInfo{}
+		if err := p.parseLine(logicalLine(scanner)); err != nil {
+			return nil, err
 		}
 	}
-
-	// Commit final targets
-	commitCurrentTargets(currentTargets, recipeLines)
-
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("error reading Makefile: %w", err)
 	}
-
-	return targets, nil
+	p.finishRule()
+	return p.targets, nil
 }
 
-// isVariableAssignment checks if a line is a variable assignment
-// Makefile variable assignments use :=, =, ?=, or +=
-func isVariableAssignment(line string) bool {
-	// Check for common variable assignment operators
-	// Note: We need to check := before : to avoid false positives
-	return strings.Contains(line, ":=") ||
-		strings.Contains(line, "?=") ||
-		strings.Contains(line, "+=") ||
-		// For simple = assignments, check that = appears before :
-		// This handles "VAR = value" while allowing "target: dep = value" (shell assignment in recipe)
-		(strings.Contains(line, "=") && strings.Index(line, "=") < strings.Index(line, ":"))
+type parser struct {
+	targets          []Target
+	current          []Target
+	recipe           []string
+	comment          commentInfo
+	defineDepth      int
+	conditionalDepth int
+	prefix           string
 }
 
-// commitCurrentTargets commits recipe lines to current targets
-func commitCurrentTargets(currentTargets []*Target, recipeLines []string) {
-	if len(currentTargets) > 0 {
-		for _, target := range currentTargets {
-			target.Recipe = recipeLines
-		}
+// Group continuations before looking for rules. A continued recipe line
+// can contain a colon and does not have to repeat the recipe prefix.
+func logicalLine(scanner *bufio.Scanner) string {
+	line := scanner.Text()
+	var buf strings.Builder
+	for (len(line)-len(strings.TrimRight(line, "\\")))%2 == 1 && scanner.Scan() {
+		buf.WriteString(line)
+		buf.WriteByte('\n')
+		line = scanner.Text()
 	}
+	if buf.Len() == 0 {
+		return line
+	}
+	buf.WriteString(line)
+	return buf.String()
+}
+
+func (p *parser) finishRule() {
+	for i := range p.current {
+		p.current[i].Recipe = p.recipe
+	}
+	p.current = nil
+	p.recipe = nil
+	p.comment = commentInfo{}
+}
+
+func (p *parser) addRecipe(command string) {
+	if len(p.current) == 0 {
+		return
+	}
+	lines := strings.Split(command, "\n")
+	for i := 1; i < len(lines); i++ {
+		lines[i] = strings.TrimPrefix(lines[i], p.prefix)
+	}
+	p.recipe = append(p.recipe, lines...)
+}
+
+func (p *parser) parseLine(line string) error {
+	if command, ok := strings.CutPrefix(line, p.prefix); ok {
+		p.addRecipe(command)
+		return nil
+	}
+
+	trimmed := strings.TrimSpace(line)
+	if handled, err := p.directive(trimmed); handled {
+		return err
+	}
+
+	if trimmed == "" {
+		p.finishRule()
+		return nil
+	}
+	if text, kind, ok := parseCommentLine(trimmed); ok {
+		p.finishRule()
+		p.comment = commentInfo{text: foldLines(text), commentType: kind}
+		return nil
+	}
+	if names, body, ok := splitRule(line); ok {
+		p.startRule(names, body)
+	}
+	return nil
 }
 
 // parseCommentLine checks if a line is a comment and extracts it
@@ -159,176 +150,73 @@ func parseCommentLine(trimmed string) (text string, commentType CommentType, fou
 	return "", CommentNone, false
 }
 
-// processTargetLine processes a target definition line
-func processTargetLine(line string, targets *[]Target, currentTargets []*Target,
-	recipeLines []string, lastComment commentInfo) []*Target {
-	// Commit previous targets
-	commitCurrentTargets(currentTargets, recipeLines)
-
-	parts := strings.SplitN(line, ":", 2)
-	targetName := strings.TrimSpace(parts[0])
-
-	// Skip special targets (like .PHONY, .SILENT, etc.)
-	if strings.HasPrefix(targetName, ".") {
-		return nil
+func (p *parser) startRule(names, body string) {
+	desc := p.comment
+	p.finishRule()
+	if strings.HasPrefix(names, ".") {
+		return
 	}
 
-	// Extract inline comment and dependencies
-	dependencies := parts[1]
-	inlineComment := extractInlineComment(dependencies)
-
-	// Clean dependencies string
-	cleanDeps := dependencies
-	if idx := strings.Index(dependencies, "#"); idx >= 0 {
-		cleanDeps = dependencies[:idx]
+	var command string
+	if i := separator(body, ";#="); i >= 0 {
+		switch body[i] {
+		case '=':
+			// A target-specific assignment is not a rule with prerequisites.
+			return
+		case ';':
+			command = strings.TrimLeft(body[i+1:], " \t")
+		case '#':
+			// A documentation comment takes priority over an earlier single #.
+			comment := body[i:]
+			if doc := strings.Index(comment, "##"); doc >= 0 {
+				comment = comment[doc:]
+			}
+			if text, kind, _ := parseCommentLine(comment); text != "" {
+				desc = commentInfo{text: foldLines(text), commentType: kind}
+			}
+		}
+		body = body[:i]
 	}
-	depList := parseDependencies(cleanDeps)
-
-	// Determine final description and comment type
-	finalDesc := lastComment.text
-	finalType := lastComment.commentType
-	if inlineComment.text != "" {
-		finalDesc = inlineComment.text
-		finalType = inlineComment.commentType
-	}
-
-	// Add targets and track them
-	startIdx := len(*targets)
-	names := strings.FieldsSeq(targetName)
-	for name := range names {
-		*targets = append(*targets, Target{
-			Name:          name,
-			Description:   finalDesc,
-			CommentType:   finalType,
-			Dependencies:  depList,
-			Recipe:        nil,
+	deps := parseDependencies(foldLines(body))
+	start := len(p.targets)
+	for name := range strings.FieldsSeq(foldLines(names)) {
+		p.targets = append(p.targets, Target{
+			Name:          unescapeName(name),
+			Description:   desc.text,
+			CommentType:   desc.commentType,
+			Dependencies:  deps,
 			IsPatternRule: strings.Contains(name, "%"),
 		})
 	}
-
-	// Take pointers after all targets are added
-	var newCurrentTargets []*Target
-	for i := startIdx; i < len(*targets); i++ {
-		newCurrentTargets = append(newCurrentTargets, &(*targets)[i])
+	p.current = p.targets[start:]
+	if command != "" {
+		p.addRecipe(command)
 	}
-
-	return newCurrentTargets
 }
 
-// extractInlineComment extracts a comment from the dependencies/recipe section
-// Prioritizes ## over # comments
-func extractInlineComment(dependencies string) commentInfo {
-	// Check for ## first (industry standard for documentation)
-	if idx := strings.Index(dependencies, "##"); idx >= 0 {
-		return commentInfo{
-			text:        strings.TrimSpace(dependencies[idx+2:]),
-			commentType: CommentDouble,
-		}
-	}
-
-	// Check for single # (backward compatibility)
-	if idx := strings.Index(dependencies, "#"); idx >= 0 {
-		return commentInfo{
-			text:        strings.TrimSpace(dependencies[idx+1:]),
-			commentType: CommentSingle,
-		}
-	}
-
-	return commentInfo{}
-}
-
-// isDefineStart checks if a line starts a define block
-// Handles: "define NAME", "define NAME =", "define NAME :=", etc.
-func isDefineStart(line string) bool {
-	if strings.HasPrefix(line, "\t") {
-		return false // Recipe lines are not define directives
-	}
-	trimmed := strings.TrimSpace(line)
-	if strings.HasPrefix(trimmed, "#") {
-		return false // Comments are not define directives
-	}
-	if !strings.HasPrefix(trimmed, "define") {
-		return false
-	}
-	rest := strings.TrimPrefix(trimmed, "define")
-	if len(rest) == 0 {
-		return false // Just "define" with nothing after
-	}
-	return rest[0] == ' ' || rest[0] == '\t'
-}
-
-// isDefineEnd checks if a line ends a define block
-func isDefineEnd(line string) bool {
-	return strings.TrimSpace(line) == "endef"
-}
-
-// parseDependencies extracts dependency target names from the dependency section
-// of a Makefile target line (everything after the colon but before any comment)
-//
-// The function handles several edge cases:
-// - Variables like $VAR or $(VAR) are skipped (Make expands these at runtime)
-// - Pattern rules like %.o are skipped (these are templates, not concrete targets)
-// - Order-only prerequisites (after |) are separated out
-//
-// Example inputs and outputs:
-//
-//	"deps compile"           -> ["deps", "compile"]
-//	"deps | order-only"      -> ["deps"]           (ignores order-only)
-//	"$VAR target"            -> ["target"]         (skips variable)
-//	"%.o: %.c"               -> []                 (skips pattern rule)
-func parseDependencies(depStr string) []string {
-	if depStr == "" {
-		return nil
-	}
-
-	trimmed := strings.TrimSpace(depStr)
-	if trimmed == "" {
-		return nil
-	}
-
-	// Handle order-only prerequisites: "normal-deps | order-only-deps"
-	// We only care about normal dependencies (before the pipe) for visualization
-	// Order-only deps are used to control when things rebuild, but don't affect
-	// what needs to run before this target
-	if idx := strings.Index(trimmed, "|"); idx >= 0 {
-		trimmed = trimmed[:idx] // Keep only the part before |
-	}
-
-	// Split by whitespace to get individual dependency names
-	fields := strings.Fields(trimmed)
-
+// parseDependencies lists direct prerequisites that can be recognized
+// statically. Keep expressions together so their arguments cannot turn
+// into separate dependencies.
+func parseDependencies(body string) []string {
 	var deps []string
-	for _, field := range fields {
-		// Skip Makefile variables (start with $)
-		// Example: $(OBJS) or $VAR
-		// We can't resolve these without running Make, so we skip them
-		if strings.HasPrefix(field, "$") {
+	for {
+		body = strings.TrimLeft(body, " \t")
+		if body == "" || body[0] == '|' {
+			return deps
+		}
+		i := separator(body, " \t|")
+		if i < 0 {
+			i = len(body)
+		}
+		field := body[:i]
+		body = body[i:]
+		if strings.HasPrefix(field, "$") || strings.Contains(field, "%") {
 			continue
 		}
-
-		// Skip pattern rules (contain %)
-		// Example: %.o in "%.o: %.c"
-		// Pattern rules are templates, not actual targets we can visualize
-		if strings.Contains(field, "%") {
+		// Preserve the graph's existing file-path heuristic.
+		if strings.Count(field, "/") > 1 || (strings.Contains(field, "/") && strings.Contains(field, ".")) {
 			continue
 		}
-
-		// Skip file paths (likely files, not targets)
-		// This is a heuristic - Makefiles CAN have targets with /, but it's uncommon
-		// We filter out:
-		//   - Paths with multiple slashes: src/pkg/main.go
-		//   - Paths with file extensions: main.go, src/main.go
-		if strings.Count(field, "/") > 1 {
-			continue
-		}
-
-		// Check for file extensions (contains / and has extension like .go, .o, .c)
-		if strings.Contains(field, "/") && strings.Contains(field, ".") {
-			continue
-		}
-
-		deps = append(deps, field)
+		deps = append(deps, unescapeName(field))
 	}
-
-	return deps
 }

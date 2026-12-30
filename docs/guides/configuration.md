@@ -25,6 +25,14 @@ When both files exist, they are merged with consistent rules across all sections
 makefile: ""
 ```
 
+`-f` or `--file` overrides `makefile`. For this setting, lazymake looks for
+a project configuration first and uses the home configuration if there is
+no project configuration. Relative paths start in the working directory.
+
+[`lazymake list`](list.md#choose-a-file) skips configuration when you pass
+`-f`. For static inspection, paths selected by configuration must stay inside
+the working directory tree. Pass an external path explicitly with `-f`.
+
 ### Dry-Run Mode
 
 Run lazymake in a session-wide preview state. When enabled, targets execute via `make -n` (commands are printed but not run), and history, exports, and shell integration entries are skipped.

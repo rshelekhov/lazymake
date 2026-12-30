@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -322,15 +320,12 @@ func buildItemsList(tuiTargets, recentTargets []Target) []list.Item {
 }
 
 func NewModel(cfg *config.Config) Model {
-	if cfg.MakefilePath == "" {
-		path, err := findMakefileInCwd()
-		if err != nil {
-			return Model{Err: errors.New("no Makefile specified and none found in current directory")}
-		}
-		cfg.MakefilePath = path
+	path, err := makefile.ResolvePath(cfg.MakefilePath)
+	if err != nil {
+		return Model{Err: err}
 	}
 	// Parse makefile and load data
-	targets, depGraph, vars, err := loadAndParseMakefile(cfg.MakefilePath)
+	targets, depGraph, vars, err := loadAndParseMakefile(path)
 	if err != nil {
 		return Model{Err: err}
 	}
@@ -339,9 +334,9 @@ func NewModel(cfg *config.Config) Model {
 	tuiTargets := convertAndEnrichWithSafety(targets, cfg.Safety)
 
 	// Get absolute path for history lookups
-	absPath, err := filepath.Abs(cfg.MakefilePath)
+	absPath, err := filepath.Abs(path)
 	if err != nil {
-		absPath = cfg.MakefilePath
+		absPath = path
 	}
 
 	// Enrich with history and performance data
@@ -477,20 +472,6 @@ func NewModel(cfg *config.Config) Model {
 		StreamingOutput:   &strings.Builder{},
 		LastRunParams:     make(map[string]ExecutionParams),
 	}
-}
-
-// findMakefileInCwd searches for a Makefile in the current directory
-// From the GNU make manual, the order is:
-// GNUmakefile, makefile and Makefile.
-func findMakefileInCwd() (string, error) {
-	possibleNames := []string{"GNUmakefile", "makefile", "Makefile"}
-	for _, name := range possibleNames {
-		path := filepath.Join(".", name)
-		if _, err := os.Stat(path); err == nil {
-			return path, nil
-		}
-	}
-	return "", errors.New("no Makefile found in current directory")
 }
 
 // extractTargetNames extracts just the names from a slice of targets

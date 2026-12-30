@@ -3,8 +3,31 @@ package makefile
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
+
+func TestParseSeparatesInlineRecipe(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Makefile")
+	content := "## Publish\npublish: prep; @echo secret # private\n\t@echo done\ntest: ## Test; with coverage\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	targets, err := Parse(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(targets) != 2 {
+		t.Fatalf("got %d targets, want 2", len(targets))
+	}
+	if targets[0].Description != "Publish" || !slices.Equal(targets[0].Dependencies, []string{"prep"}) ||
+		!slices.Equal(targets[0].Recipe, []string{"@echo secret # private", "@echo done"}) {
+		t.Errorf("unexpected inline recipe or metadata: %+v", targets[0])
+	}
+	if targets[1].Description != "Test; with coverage" || len(targets[1].Recipe) != 0 {
+		t.Errorf("semicolon in comment started a recipe: %+v", targets[1])
+	}
+}
 
 func TestParse(t *testing.T) {
 	// Create a temporary test Makefile
