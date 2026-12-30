@@ -783,3 +783,32 @@ func TestHasInteractiveFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestBuiltinCommandBoundaries(t *testing.T) {
+	checker, err := NewChecker(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{
+		"rm -rf /", "rm -rf $$HOME", "rm -rf \"$$HOME\"", "git push -f; echo done",
+		"echo --interactive && terraform destroy", "grep -i ok file | terraform destroy",
+		"terraform destroy # -i", "echo \"ok\" && terraform destroy", "echo \"$(shell terraform destroy)\"",
+	} {
+		got := checker.CheckTarget(makefile.Target{Name: "release", Recipe: []string{command}})
+		if got == nil || got.DangerLevel != SeverityCritical {
+			t.Errorf("%q: expected critical, got %+v", command, got)
+		}
+	}
+	for _, command := range []string{"echo \"terraform destroy\"", "@echo 'terraform destroy'", "git push; echo -f"} {
+		if got := checker.CheckTarget(makefile.Target{Name: "release", Recipe: []string{command}}); got != nil {
+			t.Errorf("%q: unexpected match %+v", command, got)
+		}
+	}
+	custom, err := NewChecker(&Config{Enabled: true, CustomRules: []Rule{{ID: "echo", Patterns: []string{"echo"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := custom.CheckTarget(makefile.Target{Name: "release", Recipe: []string{"echo \"terraform destroy\""}}); got == nil || len(got.Matches) != 1 || got.Matches[0].Rule.ID != "echo" {
+		t.Errorf("custom rule must still apply: %+v", got)
+	}
+}

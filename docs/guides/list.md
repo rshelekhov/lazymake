@@ -32,8 +32,9 @@ directory, in order of preference `GNUmakefile`, `makefile`, `Makefile`.
 The project configuration and all implicitly selected Makefiles must stay
 within the working directory tree. Relative symlinks within that tree work.
 Absolute symlinks and links leading outside the tree are rejected, including
-when `-f` names a link in the project. To read an external file, specify its
-actual path. Inputs must be regular files. Configuration is limited to 1 MiB.
+when `-f` names a link through an alias of the project directory or a path
+such as `../project/link`. To read an external file, specify its actual path.
+Inputs must be regular files. Configuration is limited to 1 MiB.
 
 ## Read the output
 
@@ -102,8 +103,11 @@ execution history and UI state.
 | `targets[].dependencies` | array of strings | Recognized direct prerequisites in source order, or `[]` |
 | `targets[].is_pattern_rule` | boolean | True when the name contains `%` and needs a concrete stem |
 
-Multiple names on one rule produce separate entries in left-to-right order.
-Repeated declarations stay separate.
+Distinct names on one rule produce separate entries in left-to-right order.
+Repeated declarations stay separate. Names and dependencies lose leading
+`./` components. The parser recognizes escaped spaces and grouped rules.
+JSON escapes terminal controls. Invalid UTF-8 in any output field causes
+an error before the command writes the object.
 
 ## Scripts, agents and CI
 

@@ -10,7 +10,7 @@ import (
 )
 
 func TestListSpecialFiles(t *testing.T) {
-	run := buildListBinary(t).run
+	run := buildCLIBinary(t).run
 	t.Setenv("PATH", t.TempDir())
 	for _, name := range []string{"Makefile", configName} {
 		for _, dest := range []string{"fifo", "link", "/dev/stdin", os.DevNull} {
@@ -36,6 +36,7 @@ func TestListSpecialFiles(t *testing.T) {
 					}
 				}
 				run(t, dir, 1, "list", "--json")
+				run(t, dir, 1, "explain", "safe", "--json")
 				if name == "Makefile" {
 					run(t, dir, 1, "list", "-f", name)
 				}

@@ -21,9 +21,9 @@ func writeFixture(t *testing.T, dir, name, contents string) {
 	}
 }
 
-type listBinary string
+type cliBinary string
 
-func buildListBinary(t *testing.T) listBinary {
+func buildCLIBinary(t *testing.T) cliBinary {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "lazymake.exe")
 	build := exec.Command("go", "build", "-o", bin, "../../cmd/lazymake")
@@ -37,10 +37,10 @@ func buildListBinary(t *testing.T) listBinary {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", home)
 	t.Setenv("XDG_CACHE_HOME", home)
-	return listBinary(bin)
+	return cliBinary(bin)
 }
 
-func (bin listBinary) run(t *testing.T, dir string, wantCode int, args ...string) string {
+func (bin cliBinary) run(t *testing.T, dir string, wantCode int, args ...string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -65,11 +65,11 @@ func (bin listBinary) run(t *testing.T, dir string, wantCode int, args ...string
 }
 
 func TestListCLI(t *testing.T) {
-	bin := buildListBinary(t)
+	bin := buildCLIBinary(t)
 	run := bin.run
 	home := os.Getenv("HOME")
 	t.Run("clean JSON on a terminal", func(t *testing.T) {
-		testListTTY(t, string(bin))
+		testJSONOnTTY(t, string(bin), "list")
 	})
 	originalPath := os.Getenv("PATH")
 	t.Setenv("PATH", t.TempDir())
@@ -237,7 +237,7 @@ build: ; touch inline-ran # private
 }
 
 // Pipes alone cannot expose terminal queries emitted during package initialization.
-func testListTTY(t *testing.T, bin string) {
+func testJSONOnTTY(t *testing.T, bin string, args ...string) {
 	script, err := exec.LookPath("script")
 	if err != nil {
 		t.Skip("script is unavailable")
@@ -251,11 +251,13 @@ func testListTTY(t *testing.T, bin string) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.CommandContext(ctx, script, "-q", os.DevNull, bin, "-f", "Makefile", "list", "--json")
+		argv := append([]string{"-q", os.DevNull, bin, "-f", "Makefile"}, args...)
+		cmd = exec.CommandContext(ctx, script, append(argv, "--json")...)
 	case "linux":
 		t.Setenv("SHELL", "/bin/sh")
 		t.Setenv("LAZYMAKE_TEST_BIN", bin)
-		cmd = exec.CommandContext(ctx, script, "-qec", `exec "$LAZYMAKE_TEST_BIN" -f Makefile list --json`, os.DevNull)
+		t.Setenv("LAZYMAKE_TEST_ARGS", strings.Join(args, " "))
+		cmd = exec.CommandContext(ctx, script, "-qec", `exec "$LAZYMAKE_TEST_BIN" -f Makefile $LAZYMAKE_TEST_ARGS --json`, os.DevNull)
 	default:
 		t.Skip("unsupported script syntax")
 	}
@@ -271,7 +273,7 @@ func testListTTY(t *testing.T, bin string) {
 }
 
 func TestListInputs(t *testing.T) {
-	run := buildListBinary(t).run
+	run := buildCLIBinary(t).run
 	t.Setenv("PATH", t.TempDir())
 
 	t.Run("explicit file bypasses config and cannot be empty", func(t *testing.T) {
@@ -305,7 +307,8 @@ func TestListInputs(t *testing.T) {
 		writeFixture(t, dir, ".lazymake.yaml", "#"+strings.Repeat("x", maxConfigBytes))
 		run(t, dir, 1, "list")
 		writeFixture(t, dir, ".lazymake.yaml", `makefile: "fake\x1b[31mRED\nFAKE-ERROR\a\r"`)
-		for _, args := range [][]string{{"list"}, {"list", "--json"}, {"list", "--json", "-f", "missing\x1b[31m\nsecond"}} {
+		for _, args := range [][]string{{"list"}, {"list", "--json"}, {"list", "--json", "-f", "missing\x1b[31m\nsecond"},
+			{"explain", "auto"}, {"explain", "auto", "--json", "-f", "missing\x1b[31m\nsecond"}} {
 			msg := run(t, dir, 1, args...)
 			if strings.ContainsAny(msg, "\x1b\a\r") {
 				t.Fatalf("unsafe diagnostic %q", msg)
@@ -361,10 +364,26 @@ func TestListInputs(t *testing.T) {
 		}
 		link("GNUmakefile", "../outside")
 		link("up", "..")
+		alias := filepath.Join(parent, "alias")
+		if err := os.Symlink(dir, alias); err != nil {
+			t.Fatal(err)
+		}
+		externalLink := filepath.Join(parent, "outside-link")
+		if err := os.Symlink("outside", externalLink); err != nil {
+			t.Fatal(err)
+		}
 		for _, args := range [][]string{
 			{"list", "--json"}, {"list", "-f", "GNUmakefile"},
 			{"list", "--json", "-f", filepath.Join(dir, "GNUmakefile")},
 			{"list", "--json", "-f", "up/outside"},
+			{"explain", "token", "--json"}, {"explain", "token", "-f", "GNUmakefile"},
+			{"-f", "up/outside", "explain", "token"},
+			{"explain", "token", "-f", "../repo/GNUmakefile"},
+			{"list", "-f", "../repo/up/outside"},
+			{"explain", "token", "-f", filepath.Join(alias, "GNUmakefile")},
+			{"list", "-f", filepath.Join(alias, "up", "outside")},
+			{"explain", "token", "-f", externalLink},
+			{"list", "-f", externalLink},
 		} {
 			if msg := run(t, dir, 1, args...); strings.Contains(msg, "PRIVATE_MARKER") {
 				t.Fatalf("file contents leaked: %q", msg)
