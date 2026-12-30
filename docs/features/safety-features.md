@@ -82,7 +82,7 @@ Critical commands show a prominent warning dialog:
 - Press `Esc` to cancel safely
 - Press `Enter` to proceed with execution
 
-## Built-in Dangerous Patterns (36 rules)
+## Built-in Dangerous Patterns (40 rules)
 
 ### Critical (○ red + Confirmation Required)
 
@@ -102,10 +102,12 @@ Critical commands show a prominent warning dialog:
 - **gcp-destructive**: GCP resource destruction (projects, instances, Cloud SQL)
 - **azure-destructive**: Azure resource destruction (resource groups, VMs, SQL)
 - **heroku-destructive**: Heroku app/addon destruction
+- **digitalocean-destructive** — Deleting DigitalOcean Droplets, Kubernetes clusters or database clusters, including aliases such as `doctl compute droplet rm`
 
 *Database operations:*
 - **redis-flush**: Redis FLUSHALL/FLUSHDB
 - **cassandra-drop**: Cassandra keyspace/table deletion
+- **influxdb-delete** — Deleting points with `influx delete` or entire buckets with `influx bucket delete`
 
 *System operations:*
 - **crontab-remove**: Removing all cron jobs (`crontab -r`)
@@ -128,6 +130,7 @@ Critical commands show a prominent warning dialog:
 *Version control:*
 - **git-branch-delete-force**: Force deleting git branches
 - **git-reflog-expire**: Expiring reflog/pruning objects
+- **svn-hg-destructive** — Deleting Subversion paths with `svn delete` or stripping Mercurial changesets with `hg strip`
 
 *Container orchestration:*
 - **docker-swarm-destructive**: Docker swarm stack/service removal
@@ -136,6 +139,7 @@ Critical commands show a prominent warning dialog:
 *Package managers:*
 - **pip-uninstall-all**: Python package uninstall
 - **go-clean-modcache**: Go module cache cleanup
+- **composer-global-remove** — Removing globally installed PHP packages with `composer global remove`
 
 *Critical services & deployment:*
 - **systemctl-critical-services**: Stopping critical system services
@@ -149,7 +153,9 @@ Critical commands show a prominent warning dialog:
 
 ## Context-Aware Detection
 
-lazymake intelligently adjusts severity based on context:
+The `digitalocean-destructive` and `influxdb-delete` rules stay critical whenever they match. Even a target named `delete-bucket` requires confirmation. In `influx bucket delete -i ID`, `-i` selects a bucket by ID.
+
+Other rules can change severity based on the target name and command flags.
 
 **Clean targets** (downgraded severity):
 ```makefile

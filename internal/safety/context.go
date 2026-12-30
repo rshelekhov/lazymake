@@ -10,6 +10,10 @@ import (
 // adjustSeverity adjusts rule severity based on target context
 // Returns the adjusted severity level
 func adjustSeverity(target makefile.Target, rule Rule, matchedLine string) Severity {
+	if rule.fixedSeverity {
+		return rule.Severity
+	}
+
 	severity := rule.Severity
 
 	// Clean targets are expected to be destructive

@@ -188,6 +188,48 @@ func TestRuleMatching(t *testing.T) {
 			recipe:      []string{"heroku apps:destroy --app myapp"},
 			shouldMatch: true,
 		},
+		{
+			name:        "digitalocean-destructive matches droplet delete",
+			ruleID:      "digitalocean-destructive",
+			recipe:      []string{"doctl compute droplet delete 12345"},
+			shouldMatch: true,
+		},
+		{
+			name:        "digitalocean-destructive safe droplet list does not match",
+			ruleID:      "digitalocean-destructive",
+			recipe:      []string{"doctl compute droplet list"},
+			shouldMatch: false,
+		},
+		{
+			name:        "influxdb-delete matches influx delete",
+			ruleID:      "influxdb-delete",
+			recipe:      []string{"influx delete --bucket prod --start 1970-01-01T00:00:00Z --stop 2026-01-01T00:00:00Z"},
+			shouldMatch: true,
+		},
+		{
+			name:        "influxdb-delete matches bucket delete",
+			ruleID:      "influxdb-delete",
+			recipe:      []string{"influx bucket delete --name metrics"},
+			shouldMatch: true,
+		},
+		{
+			name:        "composer-global-remove matches global remove",
+			ruleID:      "composer-global-remove",
+			recipe:      []string{"composer global remove phpunit/phpunit"},
+			shouldMatch: true,
+		},
+		{
+			name:        "svn-hg-destructive matches svn delete",
+			ruleID:      "svn-hg-destructive",
+			recipe:      []string{"svn delete https://svn.example.com/repo/trunk/old"},
+			shouldMatch: true,
+		},
+		{
+			name:        "svn-hg-destructive matches hg strip",
+			ruleID:      "svn-hg-destructive",
+			recipe:      []string{"hg strip -r tip"},
+			shouldMatch: true,
+		},
 		// Database tests
 		{
 			name:        "redis-flush matches FLUSHALL",
@@ -437,6 +479,44 @@ func TestRuleMatching(t *testing.T) {
 			if tt.shouldMatch && tt.expectedLine != "" && matchedLine != tt.expectedLine {
 				t.Errorf("Expected matched line %q, got %q",
 					tt.expectedLine, matchedLine)
+			}
+		})
+	}
+}
+
+func TestDigitalOceanDeletion(t *testing.T) {
+	checker, err := NewChecker(&Config{Enabled: true, EnabledRules: []string{"digitalocean-destructive"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		recipe string
+		match  bool
+	}{
+		{"doctl --context prod compute droplet delete 12345 --force", true},
+		{"@doctl --context=$(DO_CONTEXT) compute droplet rm 12345 -f", true},
+		{`doctl --config config.yaml --context "my project" compute droplet del web`, true},
+		{"doctl compute d d web", true},
+		{"doctl --verbose compute --context=prod droplet rm web", true},
+		{"doctl kubernetes cluster delete example", true},
+		{"doctl k8s cluster rm example --force", true},
+		{"doctl kube clusters d example", true},
+		{"doctl databases delete 12345", true},
+		{"doctl db rm 12345 -f", true},
+		{"doctl databases --context prod rm 12345 --force", true},
+		{"doctl --context=prod compute droplet list", false},
+		{"doctl kubernetes cluster get example", false},
+		{"doctl databases list", false},
+		{"doctl compute droplet delete-preview", false},
+		{"doctl databases dump", false},
+		{"mydoctl databases delete 12345", false},
+		{"doctl --context prod version && echo compute droplet delete", false},
+	} {
+		t.Run(tt.recipe, func(t *testing.T) {
+			got := checker.CheckTarget(makefile.Target{Name: "ops", Recipe: []string{tt.recipe}})
+			if matched := got != nil; matched != tt.match {
+				t.Errorf("expected match=%v, got %v", tt.match, matched)
 			}
 		})
 	}

@@ -62,7 +62,7 @@ safety:
 
 ### Enable Specific Rules
 
-Enable only certain built-in rules (omit to enable all 36 rules):
+Omit `enabled_rules` to enable all 40 built-in rules. To enable a subset, list the rule IDs you want.
 
 ```yaml
 safety:
@@ -74,7 +74,7 @@ safety:
     - kubectl-delete
 ```
 
-**Available built-in rules (36 total):**
+**Available built-in rules (40 total)**
 
 *Critical — system-wide destructive operations:*
 - `rm-rf-root` - Recursive deletion of system paths
@@ -92,10 +92,12 @@ safety:
 - `gcp-destructive` - GCP resource destruction (projects, instances, Cloud SQL)
 - `azure-destructive` - Azure resource destruction (resource groups, VMs, SQL)
 - `heroku-destructive` - Heroku app/addon destruction
+- `digitalocean-destructive` - DigitalOcean Droplet, Kubernetes cluster and database cluster deletion
 
 *Critical — database operations:*
 - `redis-flush` - Redis FLUSHALL/FLUSHDB
 - `cassandra-drop` - Cassandra keyspace/table deletion
+- `influxdb-delete` - InfluxDB point and bucket deletion
 
 *Critical — system operations:*
 - `crontab-remove` - Removing all cron jobs
@@ -116,6 +118,7 @@ safety:
 *Warning — version control:*
 - `git-branch-delete-force` - Force deleting git branches
 - `git-reflog-expire` - Expiring reflog/pruning objects
+- `svn-hg-destructive` - Deleting Subversion paths or stripping Mercurial changesets
 
 *Warning — container orchestration:*
 - `docker-swarm-destructive` - Docker swarm stack/service removal
@@ -124,6 +127,7 @@ safety:
 *Warning — package managers:*
 - `pip-uninstall-all` - Python package uninstall
 - `go-clean-modcache` - Go module cache cleanup
+- `composer-global-remove` - Removing globally installed Composer packages
 
 *Warning — critical services:*
 - `systemctl-critical-services` - Stopping critical system services
