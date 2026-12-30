@@ -1,11 +1,14 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/rshelekhov/lazymake/config"
+	"github.com/rshelekhov/lazymake/internal/cli"
+	_ "github.com/rshelekhov/lazymake/internal/cli/termguard"
 	"github.com/rshelekhov/lazymake/internal/presets"
 	"github.com/rshelekhov/lazymake/internal/tui"
 	"github.com/rshelekhov/lazymake/internal/workspace"
@@ -14,17 +17,27 @@ import (
 )
 
 var rootCmd = &cobra.Command{
-	Use:   "lazymake",
-	Short: "A beautiful TUI for running Makefile targets",
-	Long:  `Lazymake is a terminal user interface for browsing and executing Makefile targets.`,
-	RunE:  run,
+	Use:               "lazymake",
+	Short:             "Inspect and run Makefile targets",
+	Long:              "Run lazymake without a subcommand to open the interactive target browser.",
+	Args:              cobra.NoArgs,
+	SilenceUsage:      true,
+	CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
+	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+		if file := cmd.Flag("file"); file != nil && file.Changed && file.Value.String() == "" {
+			return errors.New("--file requires a non-empty path")
+		}
+		return nil
+	},
+	RunE: runTUI,
 }
 
 func init() {
-	rootCmd.Flags().StringP("file", "f", "Makefile", "Path to Makefile")
+	rootCmd.PersistentFlags().StringP("file", "f", "", "Path to Makefile (default: config or GNUmakefile, makefile, Makefile)")
 	rootCmd.Flags().Bool("dry-run", false, "Preview commands via 'make -n' without executing them")
+	rootCmd.AddCommand(cli.NewListCommand())
 
-	if err := viper.BindPFlag("makefile", rootCmd.Flags().Lookup("file")); err != nil {
+	if err := viper.BindPFlag("makefile", rootCmd.PersistentFlags().Lookup("file")); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "Error binding makefile flag: %v\n", err)
 		os.Exit(1)
 	}
@@ -35,7 +48,7 @@ func init() {
 	}
 }
 
-func run(cmd *cobra.Command, args []string) error {
+func runTUI(_ *cobra.Command, _ []string) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -71,7 +84,6 @@ func run(cmd *cobra.Command, args []string) error {
 
 func main() {
 	if err := rootCmd.Execute(); err != nil {
-		fmt.Println(err)
 		os.Exit(1)
 	}
 }
