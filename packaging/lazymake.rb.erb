@@ -9,9 +9,8 @@ raise "Invalid release metadata" unless [tag, version].all? { |s| s.match?(/\Av?
 -%>
 # Generated from rshelekhov/lazymake/packaging/lazymake.rb.erb
 class Lazymake < Formula
-  desc "Inspect Makefiles from the command line and run targets in a terminal UI"
+  desc "Inspect Makefiles from the CLI and run targets in a terminal UI"
   homepage "https://github.com/rshelekhov/lazymake"
-  version "<%= version %>"
   license "MIT"
 <% { "macos" => "Darwin", "linux" => "Linux" }.each do |platform, os| -%>
 
