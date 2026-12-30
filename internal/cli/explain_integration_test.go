@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -218,20 +219,29 @@ Summary
 
 	t.Run("broken stdout pipe", func(t *testing.T) {
 		dir := t.TempDir()
-		writeFixture(t, dir, "Makefile", "build:\n")
+		writeFixture(t, dir, "Makefile", "build: ; terraform destroy\n")
 		reader, writer, err := os.Pipe()
 		if err != nil {
 			t.Fatal(err)
 		}
 		reader.Close()
 		defer writer.Close()
-		for _, args := range [][]string{{"explain", "build"}, {"explain", "build", "--json"}, {"explain", "--help"}, {"list", "--help"}} {
+		for _, args := range [][]string{
+			{"explain", "build"}, {"explain", "build", "--json"}, {"explain", "--help"}, {"list", "--help"},
+			{"check"}, {"check", "--json"}, {"check", "--help"},
+		} {
 			var stderr bytes.Buffer
 			cmd := exec.CommandContext(t.Context(), string(bin), args...)
 			cmd.Dir, cmd.Stdout, cmd.Stderr = dir, writer, &stderr
 			err := cmd.Run()
 			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 || strings.Count(stderr.String(), "\n") != 1 {
 				t.Fatalf("expected one output error, got %v, %q", err, stderr.String())
+			}
+			// With 2>&1 Cobra's diagnostic also goes to the closed pipe.
+			cmd = exec.CommandContext(t.Context(), string(bin), args...)
+			cmd.Dir, cmd.Stdout, cmd.Stderr = dir, writer, writer
+			if err := cmd.Run(); cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 {
+				t.Fatalf("%v: expected exit 1 with merged output, got %v", args, err)
 			}
 		}
 	})
@@ -301,6 +311,21 @@ owner:
 				t.Errorf("missing finding for %s", rule.ID)
 			}
 		}
+		var check inspect.CheckReport
+		if err := json.Unmarshal([]byte(run(t, dir, 2, "check", "--json")), &check); err != nil {
+			t.Fatal(err)
+		}
+		var matches []inspect.Finding
+		for _, f := range check.Findings {
+			if f.Target != "owner" || f.Line < 4 || f.Line-4 >= len(got.Targets[0].Recipe) ||
+				f.MatchedLine != got.Targets[0].Recipe[f.Line-4] {
+				t.Fatalf("wrong owner or line: %+v", f)
+			}
+			matches = append(matches, f.Finding)
+		}
+		if !slices.Equal(matches, got.Targets[0].Safety) || check.Summary.Summary != got.Summary {
+			t.Fatalf("check disagrees with explain: %+v vs %+v", check.Summary, got.Summary)
+		}
 	})
 
 	t.Run("no evaluation or state writes", func(t *testing.T) {
@@ -313,7 +338,7 @@ deploy: stage $(shell touch dependency-ran) ; touch inline-ran
 stage: prepare
 prepare:
 	touch recipe-ran
-	terraform destroy -auto-approve
+	terraform destroy -auto-approve $(TOKEN)
 `)
 		writeFixture(t, dir, "private.mk", "deploy: ; echo INCLUDED_SECRET\n.RECIPEPREFIX := $(UNKNOWN)\n")
 		writeFixture(t, dir, configName, `makefile: project.mk
@@ -339,9 +364,18 @@ shell_integration:
 			}
 			t.Setenv("PATH", tools+string(os.PathListSeparator)+originalPath)
 		}
-		for _, args := range [][]string{{"explain", "deploy"}, {"explain", "deploy", "--json"}} {
-			out := run(t, dir, 0, args...)
-			for _, text := range []string{"$(TOKEN)", "$(shell touch expansion-ran)", "terraform-destroy", "include", "dynamic_dependency"} {
+		for _, args := range [][]string{{"explain", "deploy"}, {"explain", "deploy", "--json"}, {"check"}, {"check", "--json"}} {
+			want := []string{"terraform-destroy", "include", "unresolved_variable"}
+			code := 2
+			if args[0] == "explain" {
+				code = 0
+				want = append(want, "$(TOKEN)", "$(shell touch expansion-ran)", "dynamic_dependency")
+			}
+			out := run(t, dir, code, args...)
+			if args[0] == "check" && !strings.Contains(out, "terraform destroy -auto-approve $(TOKEN)") {
+				t.Fatalf("expected literal variable in matched command: %s", out)
+			}
+			for _, text := range want {
 				if !strings.Contains(out, text) {
 					t.Errorf("missing %q in %q", text, out)
 				}

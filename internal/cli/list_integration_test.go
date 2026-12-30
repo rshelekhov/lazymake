@@ -52,7 +52,7 @@ func (bin cliBinary) run(t *testing.T, dir string, wantCode int, args ...string)
 	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != wantCode {
 		t.Fatalf("%v: want exit %d, got %v\nstdout: %s\nstderr: %s", args, wantCode, err, stdout.String(), stderr.String())
 	}
-	if wantCode == 0 {
+	if wantCode == 0 || wantCode == 2 {
 		if stderr.Len() != 0 {
 			t.Fatalf("unexpected stderr: %q", stderr.String())
 		}
@@ -304,6 +304,13 @@ func TestListInputs(t *testing.T) {
 	t.Run("config is bounded and paths cannot inject diagnostics", func(t *testing.T) {
 		dir := t.TempDir()
 		writeFixture(t, dir, "Makefile", "auto:\n")
+		writeFixture(t, dir, configName, strings.Repeat("x:\n", 256))
+		for _, args := range [][]string{{"list"}, {"explain", "auto"}, {"check", "--json"}} {
+			if msg := run(t, dir, 1, args...); !strings.Contains(msg, "invalid .lazymake.yaml") {
+				t.Errorf("wrong error for %v: %q", args, msg)
+			}
+			run(t, dir, 0, append(args, "-f", "Makefile")...)
+		}
 		writeFixture(t, dir, ".lazymake.yaml", "#"+strings.Repeat("x", maxConfigBytes))
 		run(t, dir, 1, "list")
 		writeFixture(t, dir, ".lazymake.yaml", `makefile: "fake\x1b[31mRED\nFAKE-ERROR\a\r"`)
@@ -383,6 +390,8 @@ func TestListInputs(t *testing.T) {
 			{"explain", "token", "-f", filepath.Join(alias, "GNUmakefile")},
 			{"list", "-f", filepath.Join(alias, "up", "outside")},
 			{"explain", "token", "-f", externalLink},
+			{"check", "--json"}, {"check", "-f", "GNUmakefile"},
+			{"-f", "up/outside", "check"}, {"check", "-f", externalLink},
 			{"list", "-f", externalLink},
 		} {
 			if msg := run(t, dir, 1, args...); strings.Contains(msg, "PRIVATE_MARKER") {

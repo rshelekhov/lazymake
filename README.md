@@ -61,13 +61,15 @@ go install github.com/rshelekhov/lazymake/cmd/lazymake@latest
 
 ### Inspect an unfamiliar project
 
-`list` and `explain` are available in the development version. To try them before the next
+`list`, `explain` and `check` are available in the development version. To try them before the next
 release, run `go install ./cmd/lazymake` from the lazymake checkout.
 
-Both commands read the Makefile as text. They never invoke `make`, evaluate
+All three commands read the Makefile as text. They never invoke `make`, evaluate
 `$(shell ...)` or run recipes. They need no terminal and write no user state.
 
 ```bash
+set -o pipefail
+
 # Print target names and descriptions in declaration order
 lazymake list
 
@@ -83,19 +85,30 @@ lazymake list --json | jq '.targets[] | select(.name == "test")'
 # Review a target and its statically visible prerequisites
 lazymake explain build
 lazymake explain deploy --json | jq '.summary, .diagnostics'
+
+# Check every declared recipe, including targets outside the default build
+lazymake check
+lazymake check -f Makefile --fail-on warning
+lazymake check -f Makefile --json --fail-on none | jq '.summary'
 ```
 
 Use [list](docs/guides/list.md) to discover targets and [explain](docs/guides/explain.md)
-to inspect the dependency tree, recipes and safety findings. Both offer versioned JSON.
-`explain` always uses the built-in rules. Pin the intended file with `-f` in CI
-and review diagnostics for skipped includes and unresolved dependencies.
-Even a report with zero findings can miss commands. **Recipes can contain secrets**,
-including in JSON output.
+to inspect one dependency tree. [Check](docs/guides/check.md) scans a whole file
+and reports matching commands with line numbers. All three offer versioned JSON.
+
+`check` exits with **0** below the threshold, **1** on error and **2** at or above
+the threshold. The default is `critical`. Use `warning` to include warnings in the
+failure policy or `none` for reporting only. All findings remain visible.
+
+`explain` and `check` use all built-in rules and ignore safety configuration.
+Pin the intended file with `-f` in CI and review diagnostics for incomplete
+coverage. Even a report with zero findings can miss commands. **Recipes can
+contain secrets** in both text and JSON. Keep raw reports out of public logs.
 
 ### Open the interactive browser
 
 The TUI can invoke `make` to expand variables, even in dry-run mode. Use
-`list` or `explain` for static inspection before trusting a project.
+`list`, `explain` or `check` for static inspection before trusting a project.
 
 ```bash
 # Use Makefile in current directory
@@ -203,7 +216,7 @@ No. It's read-only.
 
 **Can I disable safety warnings?**  
 In the TUI, add target names to `exclude_targets` in `.lazymake.yaml`.
-`explain` ignores safety overrides and exclusions.
+`explain` and `check` ignore safety overrides and exclusions.
 
 ## Contributing
 

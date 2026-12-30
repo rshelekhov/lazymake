@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/rshelekhov/lazymake/internal/inspect"
 )
@@ -37,43 +36,9 @@ func writeExplanation(out io.Writer, report inspect.Report) error {
 	}
 
 	infoCount := writeFindings(w, report)
-	if len(report.Diagnostics) > 0 {
-		_, _ = fmt.Fprint(w, "\nDiagnostics\n")
-		for _, d := range report.Diagnostics {
-			label := d.Code
-			if d.Target != "" {
-				label += " [" + terminalText(d.Target) + "]"
-			}
-			_, _ = fmt.Fprintf(w, "  %s  %s\n", label, terminalText(d.Message))
-		}
-	}
-
-	s := report.Summary
-	_, _ = fmt.Fprintf(w, "\nSummary\n  %s · %s · %s · %d critical",
-		countLabel(s.TargetCount, "target"), countLabel(s.CommandCount, "command"),
-		countLabel(s.WarningCount, "warning"), s.CriticalCount)
-	if infoCount > 0 {
-		_, _ = fmt.Fprintf(w, " · %d info", infoCount)
-	}
-	_, _ = fmt.Fprintln(w)
-	if n := len(report.Diagnostics); n > 0 {
-		_, _ = fmt.Fprintf(w, "  %s\n", countLabel(n, "analysis limitation"))
-	}
+	writeDiagnostics(w, "Diagnostics", report.Diagnostics)
+	writeSummary(w, report.Summary, infoCount, len(report.Diagnostics))
 	return w.Flush()
-}
-
-func countLabel(count int, label string) string {
-	if count != 1 {
-		label += "s"
-	}
-	return fmt.Sprintf("%d %s", count, label)
-}
-
-func writeCommand(w *bufio.Writer, command, prefix string) {
-	for line := range strings.SplitSeq(command, "\n") {
-		_, _ = fmt.Fprintln(w, prefix+terminalText(line))
-		prefix = "    "
-	}
 }
 
 func writeFindings(w *bufio.Writer, report inspect.Report) int {
@@ -95,15 +60,7 @@ func writeFindings(w *bufio.Writer, report inspect.Report) int {
 			first = false
 			_, _ = fmt.Fprintf(w, "  %-8s %s\n  Target   %s\n",
 				strings.ToUpper(finding.Severity), finding.RuleID, terminalText(t.Name))
-			command := finding.MatchedLine
-			if len(command) > 320 {
-				// Full text is already present in Recipes.
-				end := 320
-				for end > 0 && !utf8.RuneStart(command[end]) {
-					end--
-				}
-				command = command[:end] + "… (see Recipes)"
-			}
+			command := commandPreview(finding.MatchedLine, "Recipes")
 			writeCommand(w, command, "  Command  ")
 			_, _ = fmt.Fprintf(w, "  %s\n  %s\n", finding.Description, finding.Suggestion)
 		}

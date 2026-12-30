@@ -32,6 +32,11 @@ custom:
 			t.Errorf("missing source details: %+v", target)
 		}
 	}
+	if len(got.Declarations) != 2 || !slices.Equal(got.Declarations[0].Names, []string{"build", "other"}) ||
+		!slices.Equal(got.Declarations[0].Commands, []Command{{1, "@echo \\\nfirst"}, {6, "terraform \\\ndestroy"}}) ||
+		!slices.Equal(got.Declarations[1].Commands, []Command{{10, "echo \\\nmore"}}) {
+		t.Fatalf("unexpected command locations: %+v", got.Declarations)
+	}
 	if !slices.Equal(got.Targets[2].Recipe, []string{"echo \\\nmore"}) {
 		t.Errorf("custom prefix: %+v", got.Targets[2])
 	}
@@ -40,6 +45,66 @@ custom:
 	if err != nil || len(legacy) != 3 || !slices.Equal(legacy[0].Dependencies, []string{"a"}) ||
 		!slices.Equal(legacy[0].Recipe, []string{"@echo \\", "first"}) {
 		t.Fatalf("list/TUI parsing changed: %+v, %v", legacy, err)
+	}
+}
+
+func TestInspectionDotRuleLimits(t *testing.T) {
+	input := ".PHONY: x\n" + strings.Repeat("x:\n", maxDeclarations)
+	src, err := InspectReader(strings.NewReader(input))
+	if err != nil || len(src.Declarations) != maxDeclarations {
+		t.Fatalf("metadata consumed a declaration: %d, %v", len(src.Declarations), err)
+	}
+	input += ".hidden: ; terraform destroy\n"
+	if _, err := InspectReader(strings.NewReader(input)); err == nil || !strings.Contains(err.Error(), "declaration limit") {
+		t.Fatalf("expected a limit for an additional recipe owner, got %v", err)
+	}
+	graph, err := InspectTargetsReader(strings.NewReader(input))
+	if err != nil || len(graph.Targets) != maxDeclarations || graph.Declarations != nil {
+		t.Fatalf("graph-only inspection changed: %d, %v", len(graph.Targets), err)
+	}
+}
+
+func TestInspectionSpecialTargetsAndHiddenFiles(t *testing.T) {
+	const input = ".PHONY: all\n.SUFFIXES:\n.cache/a .PHONY .stamp normal .stamp:\n.PHONY .other: ; echo ok\n"
+	src, err := InspectReader(strings.NewReader(input))
+	if err != nil || len(src.Declarations) != 2 ||
+		!slices.Equal(src.Declarations[0].Names, []string{".cache/a", ".stamp", "normal"}) ||
+		!slices.Equal(src.Declarations[1].Names, []string{".PHONY", ".other"}) {
+		t.Fatalf("unexpected declarations: %+v, %v", src.Declarations, err)
+	}
+	graph, err := InspectTargetsReader(strings.NewReader(input))
+	if err != nil || len(graph.Targets) != 1 || graph.Targets[0].Name != "normal" {
+		t.Fatalf("unexpected graph: %+v, %v", graph.Targets, err)
+	}
+
+	atLimit := strings.Repeat(".cache/a:\n", maxDeclarations) + ".PHONY: all\n"
+	if _, err := InspectReader(strings.NewReader(atLimit)); err != nil {
+		t.Fatal(err)
+	}
+	for _, extra := range []string{".stamp:\n", "normal:\n", "\techo ok\n"} {
+		if _, err := InspectReader(strings.NewReader(atLimit + extra)); err == nil || !strings.Contains(err.Error(), "declaration limit") {
+			t.Errorf("expected a declaration limit for %q, got %v", extra, err)
+		}
+	}
+}
+
+func TestInspectionStopsAtRemainingBudget(t *testing.T) {
+	p := parser{inspection: &Inspection{}, keepDeclarations: true, prefix: "\t", fields: maxSourceFields - 1}
+	if err := p.parseLine("root: first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.parseLine("\tcommand"); err == nil || len(p.recipe) != 0 || len(p.declaration.Commands) != 0 {
+		t.Fatalf("stored a command past the field limit: %+v, %v", p.declaration, err)
+	}
+	if err := p.parseLine("next: second third"); err == nil || len(p.targets) != 1 || p.fields != maxSourceFields {
+		t.Fatalf("stored prerequisites past the field limit: %d fields, %v", p.fields, err)
+	}
+	p = parser{inspection: &Inspection{}, keepDeclarations: true, prefix: "\t", declared: maxDeclarations - 1}
+	if err := p.parseLine(".stamp: ; true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.parseLine("a b c:"); err == nil || len(p.targets) != 0 || len(p.declaration.Names) != 0 {
+		t.Fatalf("stored names past the declaration limit: %+v, %v", p.declaration.Names, err)
 	}
 }
 

@@ -8,7 +8,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/rshelekhov/lazymake/config"
 	"github.com/rshelekhov/lazymake/internal/cli"
-	_ "github.com/rshelekhov/lazymake/internal/cli/termguard"
 	"github.com/rshelekhov/lazymake/internal/presets"
 	"github.com/rshelekhov/lazymake/internal/tui"
 	"github.com/rshelekhov/lazymake/internal/workspace"
@@ -36,7 +35,7 @@ func init() {
 	rootCmd.SetFlagErrorFunc(cli.FlagError)
 	rootCmd.PersistentFlags().StringP("file", "f", "", "Path to Makefile (default: config or GNUmakefile, makefile, Makefile)")
 	rootCmd.Flags().Bool("dry-run", false, "Preview commands via 'make -n' without executing them")
-	rootCmd.AddCommand(cli.NewListCommand(), cli.NewExplainCommand())
+	rootCmd.AddCommand(cli.NewListCommand(), cli.NewExplainCommand(), cli.NewCheckCommand())
 
 	if err := viper.BindPFlag("makefile", rootCmd.PersistentFlags().Lookup("file")); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "Error binding makefile flag: %v\n", err)
@@ -85,6 +84,6 @@ func runTUI(_ *cobra.Command, _ []string) error {
 
 func main() {
 	if err := cli.Execute(rootCmd); err != nil {
-		os.Exit(1)
+		os.Exit(cli.ExitCode(err))
 	}
 }
