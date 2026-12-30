@@ -7,9 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+The focus of v0.6.0 is Makefile inspection from the command line. The three commands below work without Make or a terminal, never run recipes and support versioned JSON with `--json`.
+
 ### Added
 
-- [`lazymake list`](docs/guides/list.md) prints target names and descriptions without invoking make. Use `--json` for versioned output with dependencies and pattern rules.
+- [`lazymake list`](docs/guides/list.md) prints target names and descriptions. JSON includes recognized prerequisites and pattern rules (#52).
+- [`lazymake explain <target>`](docs/guides/explain.md) shows a target's dependency tree, recipes, safety findings and analysis limitations (#53).
+- [`lazymake check`](docs/guides/check.md) scans all recognized recipes in one file and reports findings with line numbers. Use `--fail-on` to set the CI threshold. Exit code `2` signals a threshold failure and `1` signals an error (#54).
+- Four new [built-in safety rules](docs/features/safety-features.md) cover DigitalOcean, InfluxDB, Composer, Subversion and Mercurial. DigitalOcean and InfluxDB deletions keep critical severity regardless of target name or flags (#51).
+
+### Changed
+
+- The project welcomes bug fixes, safety improvements and focused contributions again. There is no fixed release schedule.
 
 ### Fixed
 
@@ -17,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.5.0] - 2026-11-13
 
-This is the last planned feature release: lazymake is now feature-frozen. It keeps working and existing releases stay available, but no new features are planned.
+Feature development paused at the time of this release.
 
 ### Added
 

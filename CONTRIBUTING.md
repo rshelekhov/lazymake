@@ -1,6 +1,6 @@
 # Contributing to lazymake
 
-Thank you for your interest in contributing to lazymake! This guide will help you get started.
+Bug fixes, safety improvements and focused contributions are welcome. See the [roadmap](docs/product-roadmap.md) for current priorities.
 
 ## Table of Contents
 
@@ -32,10 +32,7 @@ Safety rules detect dangerous commands in Makefiles and warn users before execut
    - Ensure no false positives
    - Verify dangerous cases are caught
 
-6. **Consider context**: clean targets, dev vs prod environments, etc.
-   - Context-aware severity adjustment happens automatically
-   - Clean targets get downgraded severity
-   - Production keywords elevate severity
+6. **Test severity in context.** Target names and flags can lower severity. Production keywords can prevent a downgrade. Some rules keep a fixed severity. See [context-aware detection](docs/features/safety-features.md#context-aware-detection).
 
 7. **Choose appropriate severity**:
    - **Critical**: Irreversible system-wide damage (data loss, infrastructure destruction)
@@ -83,8 +80,19 @@ go test ./internal/safety/ -v
 
 ## Development Setup
 
-*TODO: Add development setup instructions*
+Use the Go version in [go.mod](go.mod) or later. From the repository root, build a local binary and run the test suite.
+
+```bash
+go build -o ./bin/lazymake ./cmd/lazymake
+go test ./...
+./bin/lazymake list -f Makefile
+./bin/lazymake check -f examples/dangerous.mk --fail-on none
+```
+
+The last command inspects the example recipes without running them. Use a trusted project for interactive testing because the browser can invoke Make.
 
 ## Submitting Changes
 
-*TODO: Add PR submission guidelines*
+Describe the behavior you want to change and how you tested it. For parser or safety fixes, include a small Makefile that reproduces the problem and a regression test. Remove credentials and private paths from examples and reports.
+
+When adding a built-in rule, update the rule count in [the defaults test](config/defaults_test.go), the [example configuration](.lazymake.example.yaml), the [configuration guide](docs/guides/configuration.md) and the [safety guide](docs/features/safety-features.md). Check that the [README](README.md) reflects the new count.

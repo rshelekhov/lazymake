@@ -1,147 +1,118 @@
 <img src="./assets/lazymake-logo.svg" alt="LAZYMAKE" width="600">
 
-</br>
-
 [![CI](https://img.shields.io/github/actions/workflow/status/rshelekhov/lazymake/ci.yml?branch=main&label=CI)](https://github.com/rshelekhov/lazymake/actions/workflows/ci.yml)
 [![GitHub release](https://img.shields.io/github/release/rshelekhov/lazymake.svg)](https://github.com/rshelekhov/lazymake/releases)
 [![Go Report Card](https://goreportcard.com/badge/github.com/rshelekhov/lazymake)](https://goreportcard.com/report/github.com/rshelekhov/lazymake)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![GitHub stars](https://img.shields.io/github/stars/rshelekhov/lazymake?style=social)](https://github.com/rshelekhov/lazymake/stargazers)
 
-Inspect Makefile targets from the command line or browse and run them in a terminal UI.
+**Inspect a Makefile before you run it.** List targets, trace a build through its prerequisites, or check recipes for destructive commands. In a project you trust, open the terminal UI to search, preview and run targets.
 
 > [!NOTE]
-> **lazymake is feature-frozen.** It works and existing releases remain available, but no new features are planned. Issues and pull requests may go unanswered. If you need something it doesn't do, feel free to fork it — it's MIT-licensed.
+> lazymake is maintained in my spare time. Bug fixes, safety improvements, and focused contributions are welcome. There is no fixed release schedule.
 
-<img src="docs/assets/demo.gif" alt="Demo" width="100%" style="max-width: 909px;">
+## Quick start
 
-## Quick Start
+| What do you want to do? | Command |
+| --- | --- |
+| Find available targets and their descriptions | [`lazymake list`](docs/guides/list.md) |
+| See what `build` depends on and which commands it contains | [`lazymake explain build`](docs/guides/explain.md) |
+| Check a whole Makefile for risky commands, including targets outside the default build | [`lazymake check`](docs/guides/check.md) |
+| Browse and run targets interactively | [`lazymake`](#interactive-browser) |
 
-```bash
-# Install
-brew install lazymake
-
-# Open the interactive browser in a trusted project
-lazymake
-```
-
-## What It Does
-
-lazymake provides an interactive interface for Makefiles with:
-
-- **Target browser** with fuzzy search and execution history
-- **Dependency graph visualization** showing what runs when you execute a target
-- **Variable inspector** for debugging complex variable expansions
-- **Syntax highlighting** for recipes (detects Python, Go, shell scripts, etc.)
-- **Safety warnings** for destructive commands (configurable)
-- **Dry-run mode** (`--dry-run`) — preview commands via `make -n` in a trusted project
-- **Interactive execution parameters** — press `e` to set env vars and make flags per run
-- **Performance tracking** to identify slow targets
-
-
-## Why?
-
-In large projects, Makefiles can have dozens or hundreds of targets. Finding the right one means either memorizing names or grepping through the file. This tool gives you a searchable list with descriptions and shows you exactly what will run before you execute anything.
-
-The dependency graph is particularly useful for understanding complex build systems—you can see the full chain of prerequisites, identify bottlenecks, and spot circular dependencies.
+The three inspection commands work without Make or a terminal. They read one file as text, leave variables unexpanded and never run recipes. Each supports [versioned JSON](#scripts-agents-and-ci).
 
 ## Installation
 
-### Homebrew (macOS/Linux)
+For `list`, `explain` and `check`, use **v0.6.0 or later**. To try them before v0.6.0 is available, run `go install ./cmd/lazymake` from a checkout of lazymake’s `main` branch.
+
+| Source | Install |
+| --- | --- |
+| [Homebrew](https://formulae.brew.sh/formula/lazymake) | `brew install lazymake` |
+| Go | `go install github.com/rshelekhov/lazymake/cmd/lazymake@latest` |
+| Nix | `nix profile install github:rshelekhov/lazymake` |
+
+You can also download a binary from [GitHub Releases](https://github.com/rshelekhov/lazymake/releases).
+
+## Inspect a Makefile
+
+In an unfamiliar checkout, use `-f` to select the file directly and skip configuration.
+
 ```bash
-brew install lazymake
+lazymake list -f Makefile
+lazymake explain build -f Makefile
+lazymake check -f Makefile
 ```
 
-### Go
-```bash
-go install github.com/rshelekhov/lazymake/cmd/lazymake@latest
+In this repository's [`examples/dangerous.mk`](examples/dangerous.mk), `build` has no dependency on `nuke-db`. Try `lazymake explain build -f examples/dangerous.mk` to see the build in isolation. Then run `lazymake check -f examples/dangerous.mk`. It exits with code `2` and reports this match among others.
+
+```text
+  CRITICAL  database-drop
+  nuke-db · line 36
+    psql -c 'DROP DATABASE production;'
 ```
 
-## Usage
+Both commands use all 40 [built-in rules](docs/features/safety-features.md) and ignore safety overrides. Review diagnostics for gaps in coverage. Included files, generated rules and commands inside scripts can hide behavior from static analysis.
 
-### Inspect an unfamiliar project
+## Scripts, agents and CI
 
-`list`, `explain` and `check` are available in the development version. To try them before the next
-release, run `go install ./cmd/lazymake` from the lazymake checkout.
-
-All three commands read the Makefile as text. They never invoke `make`, evaluate
-`$(shell ...)` or run recipes. They need no terminal and write no user state.
+Add `--json` to get a single JSON object with `schema_version: 1`. The examples below use Bash and [jq](https://jqlang.org/).
 
 ```bash
 set -o pipefail
 
-# Print target names and descriptions in declaration order
-lazymake list
+# Find a test target and its direct prerequisites
+lazymake list -f Makefile --json | jq '.targets[] | select(.name == "test")'
 
-# Inspect a specific file
-lazymake list --json -f path/to/Makefile
-lazymake -f path/to/Makefile list --json
-lazymake list --help
+# Count commands and review analysis limitations for a build
+lazymake explain build -f Makefile --json | jq '.summary, .diagnostics'
 
-# List names for a script or inspect a candidate test target
-lazymake list --json | jq -r '.targets[].name'
-lazymake list --json | jq '.targets[] | select(.name == "test")'
-
-# Review a target and its statically visible prerequisites
-lazymake explain build
-lazymake explain deploy --json | jq '.summary, .diagnostics'
-
-# Check every declared recipe, including targets outside the default build
-lazymake check
-lazymake check -f Makefile --fail-on warning
-lazymake check -f Makefile --json --fail-on none | jq '.summary'
+# Fail CI on warnings or critical findings. Keep recipe text out of the log.
+lazymake check -f Makefile --json --fail-on warning \
+  | jq '{summary, limitations: (.diagnostics | length)}'
 ```
 
-Use [list](docs/guides/list.md) to discover targets and [explain](docs/guides/explain.md)
-to inspect one dependency tree. [Check](docs/guides/check.md) scans a whole file
-and reports matching commands with line numbers. All three offer versioned JSON.
+By default, `check` fails on critical findings. Use `--fail-on warning` for a stricter policy or `--fail-on none` for reporting only. The threshold never filters the report.
 
-`check` exits with **0** below the threshold, **1** on error and **2** at or above
-the threshold. The default is `critical`. Use `warning` to include warnings in the
-failure policy or `none` for reporting only. All findings remain visible.
+| `check` exit code | Meaning |
+| --- | --- |
+| `0` | Below the chosen threshold, or reporting only |
+| `1` | Invalid arguments or an error reading, analyzing or writing the report |
+| `2` | A finding reached the threshold. The report is still available on stdout. |
 
-`explain` and `check` use all built-in rules and ignore safety configuration.
-Pin the intended file with `-f` in CI and review diagnostics for incomplete
-coverage. Even a report with zero findings can miss commands. **Recipes can
-contain secrets** in both text and JSON. Keep raw reports out of public logs.
+**Treat reports as untrusted input.** Recipes in `explain` and matching lines in `check` can contain secrets. Keep raw reports out of public logs. See the [GitHub Actions example](docs/guides/check.md#github-actions) for a CI setup.
 
-### Open the interactive browser
+## Interactive browser
 
-The TUI can invoke `make` to expand variables, even in dry-run mode. Use
-`list`, `explain` or `check` for static inspection before trusting a project.
+Run `lazymake` in a trusted project, or choose a file with `lazymake -f path/to/Makefile`. The browser can invoke `make` to expand variables. Even `lazymake --dry-run` invokes `make -n`, so use the inspection commands first in unfamiliar projects.
 
-```bash
-# Use Makefile in current directory
-lazymake
-
-# Specify path
-lazymake -f path/to/Makefile
-
-# Preview commands without executing (uses `make -n` under the hood)
-lazymake --dry-run
-```
+<img src="docs/assets/demo.gif" alt="Browsing Makefile targets and previewing recipes in the lazymake terminal UI" width="100%" style="max-width: 909px;">
 
 ### Keyboard shortcuts
 
-- `↑/↓` or `j/k` - Navigate
-- `Enter` - Execute selected target
-- `e` - Run with env vars and make flags (opens parameters form)
-- `g` - Show dependency graph
-- `v` - Open variable inspector
-- `w` - Switch between Makefiles (workspace picker)
-- `/` - Search/filter
-- `?` - Help
-- `q` - Quit
+| Key | Action |
+| --- | --- |
+| `↑` / `↓` or `j` / `k` | Move through targets |
+| `/` | Search targets |
+| `Enter` | Run the selected target |
+| `e` | Enter environment variables and Make flags for this run |
+| `p` / `R` | Pick a saved preset or rerun the last preset |
+| `Ctrl+r` | Review and repeat the most recent run |
+| `g` / `v` | View the dependency graph or inspect variables |
+| `w` | Switch Makefiles |
+| `?` / `q` | Show help or quit |
+
+See the [keyboard reference](docs/guides/keyboard-shortcuts.md), [execution parameters](docs/features/execution-parameters.md) and [performance tracking](docs/features/performance-tracking.md).
 
 ## Configuration
 
-Optional `.lazymake.yaml` for customization:
+Customize the interactive browser with `.lazymake.yaml`. For example, these settings enable JSON exports and shell history integration.
 
 ```yaml
 safety:
   enabled: true
   exclude_targets:
-    - clean  # Don't warn about these targets
+    - clean  # Skip TUI warnings for this target
 
 export:
   enabled: true
@@ -155,9 +126,9 @@ Place in `~/.lazymake.yaml` (global) or `./.lazymake.yaml` (project-specific).
 
 See [configuration guide](docs/guides/configuration.md) for all options.
 
-## Makefile Documentation
+## Document your targets
 
-If your targets have comments starting with `##`, they'll appear as descriptions in the UI:
+Add `##` comments to show descriptions in the browser and in `lazymake list`.
 
 ```makefile
 build: ## Build the application
@@ -167,7 +138,7 @@ test: ## Run test suite
 	go test ./...
 ```
 
-This is optional—lazymake works fine without comments.
+See [self-documenting Makefiles](docs/guides/self-documenting-makefiles.md) for comment styles and examples.
 
 ## Features
 
@@ -191,7 +162,7 @@ Press `v` to browse all variables, see their expanded values, and find out which
 
 ![Safety Features](docs/assets/safety-features.png)
 
-Helps prevent accidental execution of destructive commands. lazymake scans targets for potentially dangerous operations (like `rm -rf`, `DROP DATABASE`, etc.) and prompts for confirmation.
+The browser flags risky recipes and asks for confirmation before running a target marked critical.
 
 [Full documentation](docs/features/safety-features.md)
 
@@ -205,22 +176,21 @@ Press `w` to switch between Makefiles in your project. Automatically discovers M
 
 ## FAQ
 
-**Does it work with my existing Makefile?**  
-Yes. No changes required.
+**Do I need to change my Makefile?**
 
-**Which Make implementations are supported?**  
-All of them. lazymake parses the file and uses your system's `make` for execution.
+No. lazymake can read existing targets without special annotations.
 
-**Does it modify my Makefile?**  
-No. It's read-only.
+**Which version of Make do I need?**
 
-**Can I disable safety warnings?**  
-In the TUI, add target names to `exclude_targets` in `.lazymake.yaml`.
-`explain` and `check` ignore safety overrides and exclusions.
+The interactive browser uses the `make` on your PATH. Static inspection works without it. See [parser limits](docs/guides/list.md#limits-of-static-parsing) for constructs that can produce incomplete results.
+
+**Can I disable warnings for a target?**
+
+The TUI honors `safety.exclude_targets` in `.lazymake.yaml`. The `explain` and `check` commands always use the built-in rules. Use `check --fail-on none` for a report without a failing threshold.
 
 ## Contributing
 
-The project is feature-frozen, so new feature PRs are unlikely to be merged. For anything bigger than a small fix, consider forking. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup.
+Have a Makefile that lazymake reads incorrectly? [Report a bug](https://github.com/rshelekhov/lazymake/issues/new/choose) with a small example and the output you expected. See the [contribution guide](CONTRIBUTING.md) to build the project or add a safety rule, and the [roadmap](docs/product-roadmap.md) for future work.
 
 ## License
 
