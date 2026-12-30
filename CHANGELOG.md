@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-30
+
 The focus of v0.6.0 is Makefile inspection from the command line. The three commands below work without Make or a terminal, never run recipes and support versioned JSON with `--json`.
 
 ### Added
@@ -19,9 +21,11 @@ The focus of v0.6.0 is Makefile inspection from the command line. The three comm
 ### Changed
 
 - The project welcomes bug fixes, safety improvements and focused contributions again. There is no fixed release schedule.
+- Homebrew and Linux package descriptions cover both CLI inspection and the terminal UI. The release workflow updates the existing tap formula from the macOS and Linux archives.
 
 ### Fixed
 
+- `lazymake --version` and `lazymake -v` print the build version without opening the interactive browser or reading project configuration.
 - Inline recipes following `;` are kept separate from target descriptions and dependencies.
 
 ## [0.5.0] - 2026-11-13

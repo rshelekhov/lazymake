@@ -1,4 +1,4 @@
-.PHONY: build install test lint lint-fix clean run release snapshot
+.PHONY: build install test lint lint-fix clean run release snapshot homebrew-formula
 
 BINARY_NAME := lazymake
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -33,9 +33,11 @@ clean: ## Clean build artifacts
 
 snapshot: ## Test release build locally (doesn't publish)
 	goreleaser release --snapshot --clean
+	$(MAKE) homebrew-formula
 
-release: ## Create a new release (requires git tag)
-	@echo "To create a release:"
-	@echo "1. Create and push a tag: git tag -a v0.1.0 -m 'Release v0.1.0'"
-	@echo "2. Push the tag: git push origin v0.1.0"
-	@echo "3. GitHub Actions will automatically build and publish the release"
+homebrew-formula: ## Render the tap formula from the archives in dist/
+	erb -T - packaging/lazymake.rb.erb > dist/lazymake.rb
+	ruby -c dist/lazymake.rb
+
+release: ## Show release instructions
+	@echo "See RELEASE.md for the release checklist. Pushing a version tag publishes the release."

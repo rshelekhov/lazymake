@@ -30,4 +30,20 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+
+      - name: Render Homebrew formula
+        run: make homebrew-formula
+
+      - name: Update the existing Homebrew tap
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+        run: |
+          file=repos/rshelekhov/homebrew-tap/contents/Formula/lazymake.rb
+          test "$GITHUB_REF_NAME" = "v$(jq -er .version dist/metadata.json)"
+          content=$(base64 < dist/lazymake.rb | tr -d '\n')
+          test -n "$content"
+          sha=$(gh api "$file" --jq .sha)
+          gh api --method PUT "$file" --silent \
+            -f sha="$sha" \
+            -f message="Update lazymake to $GITHUB_REF_NAME" \
+            -f content="$content"

@@ -24,7 +24,7 @@ The three inspection commands work without Make or a terminal. They read one fil
 
 ## Installation
 
-For `list`, `explain` and `check`, use **v0.6.0 or later**. To try them before v0.6.0 is available, run `go install ./cmd/lazymake` from a checkout of lazymake’s `main` branch.
+For `list`, `explain` and `check`, use **v0.6.0 or later**. Run `lazymake --version` to check a release binary. Builds without an embedded version report `dev`.
 
 | Source | Install |
 | --- | --- |

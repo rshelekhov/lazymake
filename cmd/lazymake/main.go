@@ -11,12 +11,14 @@ import (
 	"github.com/rshelekhov/lazymake/internal/presets"
 	"github.com/rshelekhov/lazymake/internal/tui"
 	"github.com/rshelekhov/lazymake/internal/workspace"
+	"github.com/rshelekhov/lazymake/version"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
 var rootCmd = &cobra.Command{
 	Use:               "lazymake",
+	Version:           version.Version,
 	Short:             "Inspect and run Makefile targets",
 	Long:              "Run lazymake without a subcommand to open the interactive target browser.",
 	Args:              cobra.NoArgs,
