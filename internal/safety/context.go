@@ -29,7 +29,9 @@ func adjustSeverity(target makefile.Target, rule Rule, matchedLine string) Sever
 	}
 
 	// Commands with interactive confirmation flags are safer
-	if hasInteractiveFlag(matchedLine) {
+	// A flag on a neighboring pipeline stage, conditional command or
+	// comment is not evidence that the matched operation is interactive.
+	if !strings.ContainsAny(matchedLine, ";&|#\n") && hasInteractiveFlag(matchedLine) {
 		switch severity {
 		case SeverityCritical:
 			severity = SeverityWarning
@@ -67,11 +69,12 @@ func isCleanTarget(name string) bool {
 	return false
 }
 
+var interactivePattern = regexp.MustCompile(`\s+(?:-\w*i\w*|--interactive)(?:\s|$)`)
+
 // hasInteractiveFlag checks if command has interactive confirmation flag
 func hasInteractiveFlag(command string) bool {
 	// Common interactive flags: -i, --interactive
 	// Examples: rm -i, git add -i, docker rm -i
-	interactivePattern := regexp.MustCompile(`\s+-\w*i\w*(\s|$)|--interactive`)
 	return interactivePattern.MatchString(command)
 }
 
@@ -93,23 +96,11 @@ func isDevelopmentTarget(name string) bool {
 	return false
 }
 
+var productionKeyword = regexp.MustCompile(`(?i)\b(prod|production|master|main|live|release)\b`)
+
 // containsProductionKeywords checks if command targets production
 func containsProductionKeywords(command string) bool {
-	prodKeywords := []string{
-		"prod", "production",
-		"master", "main", // git branches
-		"live",
-		"release",
-	}
-	cmdLower := strings.ToLower(command)
-	for _, keyword := range prodKeywords {
-		// Match whole words to avoid false positives like "produce"
-		pattern := regexp.MustCompile(`\b` + keyword + `\b`)
-		if pattern.MatchString(cmdLower) {
-			return true
-		}
-	}
-	return false
+	return productionKeyword.MatchString(command)
 }
 
 // affectsCriticalSystems checks if target affects databases or production systems

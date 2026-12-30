@@ -37,6 +37,7 @@ func collectRules(config *Config) []Rule {
 		for _, rule := range BuiltinRules {
 			// Check if this rule is enabled
 			if len(config.EnabledRules) == 0 || contains(config.EnabledRules, rule.ID) {
+				rule.builtin = true
 				// Test compile before adding
 				if err := rule.Compile(); err != nil {
 					log.Printf("Warning: skipping invalid built-in rule %s: %v", rule.ID, err)

@@ -5,6 +5,7 @@ This directory contains detailed guides and feature documentation to help you ge
 ## Guides
 
 - [List Makefile Targets](guides/list.md) - Inspect a project without running make and consume versioned JSON in scripts, agents and CI
+- [Explain a Makefile Target](guides/explain.md) - Review dependencies, recipes, safety findings and analysis limits in text or JSON
 - [Self-Documenting Makefiles](guides/self-documenting-makefiles.md) - Learn how to write Makefiles that document themselves
 - [Keyboard Shortcuts Reference](guides/keyboard-shortcuts.md) - Complete keyboard shortcuts for all views
 - [Configuration Guide](guides/configuration.md) - Comprehensive configuration options and examples

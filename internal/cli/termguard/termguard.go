@@ -1,4 +1,4 @@
-// Package termguard suppresses Bubble Tea v1's terminal color query for list.
+// Package termguard suppresses Bubble Tea v1's color query for static inspection.
 package termguard
 
 import "os"
@@ -10,8 +10,8 @@ func init() {
 	for i := 1; i < len(os.Args); i++ {
 		switch os.Args[i] {
 		case "-f", "--file":
-			i++ // A TUI invocation can point to a file named "list".
-		case "list":
+			i++ // A TUI invocation can point to a file named after a command.
+		case "list", "explain":
 			_ = os.Setenv("TERM", "dumb")
 			return
 		}

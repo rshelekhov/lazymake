@@ -169,7 +169,10 @@ nuke-db:  ## Drop production database
 	psql -c 'DROP DATABASE production;'  # Critical (not downgraded despite "nuke" keyword)
 ```
 
-**Interactive flags** (downgraded severity):
+**Interactive flags** can lower severity for a simple command. In a pipeline
+or command chain, a flag such as `grep -i` can belong to a different command,
+so the checker skips this adjustment.
+
 ```makefile
 dangerous-op:
 	rm -rfi build/  # Warning instead of Critical (has -i flag)
@@ -182,6 +185,10 @@ test-cleanup:
 ```
 
 ## Configuration
+
+These settings apply to the interactive browser. [`lazymake explain`](../guides/explain.md)
+always checks reachable recipes with the built-in rules and ignores project
+and global safety settings, including exclusions and custom rules.
 
 Create `.lazymake.yaml` in your project or home directory:
 

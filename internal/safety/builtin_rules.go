@@ -21,11 +21,11 @@ var BuiltinRules = []Rule{
 		ID:       "rm-rf-root",
 		Severity: SeverityCritical,
 		Patterns: []string{
-			`rm\s+(-\w*f\w*\s+){1,2}/[^/\s]`, // rm -rf /anything (not deep paths)
-			`rm\s+(-\w*f\w*\s+){1,2}\$HOME`,  // rm -rf $HOME
-			`sudo\s+rm\s+-\w*rf`,             // any sudo rm -rf
-			`rm\s+(-\w*f\w*\s+){1,2}~`,       // rm -rf ~
-			`rm\s+(-\w*f\w*\s+){1,2}\*`,      // rm -rf * (dangerous wildcard)
+			`rm\s+(-\w*f\w*\s+){1,2}["']?/`,                       // Root and absolute paths.
+			`rm\s+(-\w*f\w*\s+){1,2}"?\${1,2}(?:HOME\b|\{HOME\})`, // Make or shell reference.
+			`sudo\s+rm\s+-\w*rf`,                                  // any sudo rm -rf
+			`rm\s+(-\w*f\w*\s+){1,2}~`,                            // rm -rf ~
+			`rm\s+(-\w*f\w*\s+){1,2}\*`,                           // rm -rf * (dangerous wildcard)
 		},
 		Description: "Removes files with root privileges or system-wide paths. This can permanently delete critical system files or all user data.",
 		Suggestion:  "Use specific paths instead of wildcards or root directories. Double-check paths before execution.",
@@ -63,8 +63,7 @@ var BuiltinRules = []Rule{
 		ID:       "git-force-push",
 		Severity: SeverityCritical,
 		Patterns: []string{
-			`git\s+push.*\s+-f(\s|$)`,      // git push -f
-			`git\s+push.*\s+--force(\s|$)`, // git push --force
+			`git\s+push[^;&|]*\s+(?:-f|--force)(?:[\s;&|]|$)`,
 		},
 		Description: "Force pushes to git repository, potentially overwriting others' work and losing history.",
 		Suggestion:  "Coordinate with team before force pushing. Use --force-with-lease for safer alternative. Verify branch name.",

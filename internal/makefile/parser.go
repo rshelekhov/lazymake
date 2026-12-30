@@ -48,21 +48,74 @@ func Parse(filename string) ([]Target, error) {
 
 // ParseReader inspects an already opened Makefile without evaluating it.
 func ParseReader(r io.Reader) ([]Target, error) {
-	p := parser{prefix: "\t"}
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		if err := p.parseLine(logicalLine(scanner)); err != nil {
-			return nil, err
-		}
+	p := parser{}
+	if err := p.parse(r); err != nil {
+		return nil, err
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("error reading Makefile: %w", err)
-	}
-	p.finishRule()
 	return p.targets, nil
 }
 
+// Inspection retains the source details needed to explain incomplete results.
+// Targets include file, order-only and unevaluated prerequisites. Each recipe
+// entry is one logical command, preserving its backslash-newline pairs.
+type Inspection struct {
+	Targets         []Target
+	HasIncludes     bool
+	HasConditionals bool
+	HasDynamicRules bool
+	HasExtraPrereqs bool
+}
+
+// Bound both the input (including continued lines) and the number of records
+// the scanner can produce from a compact multi-target declaration.
+const (
+	maxInspectionBytes = 8 << 20
+	maxDeclarations    = 50000
+	maxSourceFields    = 200000
+)
+
+// InspectReader uses the same scanner as ParseReader without applying the
+// dependency filters or splitting continued commands used by the TUI and list.
+func InspectReader(r io.Reader) (Inspection, error) {
+	var result Inspection
+	p := parser{inspection: &result}
+	input := &io.LimitedReader{R: r, N: maxInspectionBytes + 1}
+	if err := p.parse(input); err != nil {
+		return Inspection{}, err
+	}
+	if input.N == 0 {
+		return Inspection{}, fmt.Errorf("input exceeds the %d MiB inspection limit", maxInspectionBytes>>20)
+	}
+	result.Targets = p.targets
+	return result, nil
+}
+
+func (p *parser) parse(r io.Reader) error {
+	p.prefix = "\t"
+	scanner := bufio.NewScanner(r)
+	first := true
+	for scanner.Scan() {
+		line := logicalLine(scanner)
+		if first {
+			line = strings.TrimPrefix(line, "\uFEFF")
+			first = false
+		}
+		if err := p.parseLine(line); err != nil {
+			return err
+		}
+		if p.inspection != nil && p.fields > maxSourceFields {
+			return fmt.Errorf("input exceeds the %d prerequisite and recipe limit", maxSourceFields)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("error reading Makefile: %w", err)
+	}
+	p.finishRule()
+	return nil
+}
+
 type parser struct {
+	inspection       *Inspection
 	targets          []Target
 	current          []Target
 	recipe           []string
@@ -70,6 +123,9 @@ type parser struct {
 	defineDepth      int
 	conditionalDepth int
 	prefix           string
+	prefixOverride   bool
+	fields           int
+	inRule           bool // Also true for filtered rules and between recipe lines.
 }
 
 // Group continuations before looking for rules. A continued recipe line
@@ -95,10 +151,12 @@ func (p *parser) finishRule() {
 	}
 	p.current = nil
 	p.recipe = nil
+	p.inRule = false
 	p.comment = commentInfo{}
 }
 
 func (p *parser) addRecipe(command string) {
+	p.comment = commentInfo{}
 	if len(p.current) == 0 {
 		return
 	}
@@ -106,33 +164,65 @@ func (p *parser) addRecipe(command string) {
 	for i := 1; i < len(lines); i++ {
 		lines[i] = strings.TrimPrefix(lines[i], p.prefix)
 	}
+	if p.inspection != nil {
+		if strings.TrimSpace(command) != "" {
+			p.recipe = append(p.recipe, strings.Join(lines, "\n"))
+			p.fields++
+		}
+		return
+	}
 	p.recipe = append(p.recipe, lines...)
 }
 
 func (p *parser) parseLine(line string) error {
-	if command, ok := strings.CutPrefix(line, p.prefix); ok {
+	command, prefixed := strings.CutPrefix(line, p.prefix)
+	if prefixed && (p.inRule || p.defineDepth != 0) {
 		p.addRecipe(command)
 		return nil
 	}
 
-	trimmed := strings.TrimSpace(line)
+	// Fold directives separately. Inline recipes must retain the original
+	// backslash-newline pair until safety matching.
+	trimmed := strings.TrimSpace(foldLines(line))
 	if handled, err := p.directive(trimmed); handled {
 		return err
 	}
+	if prefixed && p.prefix == "\t" {
+		// A prefixed command without a collected rule must not leak into list.
+		p.comment = commentInfo{}
+		return nil
+	}
 
 	if trimmed == "" {
-		p.finishRule()
+		p.separatorLine()
 		return nil
 	}
 	if text, kind, ok := parseCommentLine(trimmed); ok {
-		p.finishRule()
-		p.comment = commentInfo{text: foldLines(text), commentType: kind}
+		p.separatorLine()
+		p.comment = commentInfo{text: text, commentType: kind}
 		return nil
 	}
 	if names, body, ok := splitRule(line); ok {
-		p.startRule(names, body)
+		if p.inspection != nil && strings.Contains(names, "$") {
+			p.inspection.HasDynamicRules = true
+		}
+		return p.startRule(names, body)
 	}
+	p.noteExpression(trimmed)
+	p.finishRule()
 	return nil
+}
+
+// Make permits comments and blank lines between commands of the same
+// recipe. Keep collecting them for inspection without changing TUI parsing.
+func (p *parser) separatorLine() {
+	if p.inspection == nil {
+		inRule := p.inRule
+		p.finishRule()
+		p.inRule = inRule
+	} else {
+		p.comment = commentInfo{}
+	}
 }
 
 // parseCommentLine checks if a line is a comment and extracts it
@@ -150,19 +240,19 @@ func parseCommentLine(trimmed string) (text string, commentType CommentType, fou
 	return "", CommentNone, false
 }
 
-func (p *parser) startRule(names, body string) {
+func (p *parser) startRule(names, body string) error {
 	desc := p.comment
 	p.finishRule()
-	if strings.HasPrefix(names, ".") {
-		return
+	folded := foldLines(body)
+	if isAssignment(folded) {
+		p.noteExpression(folded)
+		return nil
 	}
+	p.inRule = true
 
 	var command string
-	if i := separator(body, ";#="); i >= 0 {
+	if i := separator(body, ";#"); i >= 0 {
 		switch body[i] {
-		case '=':
-			// A target-specific assignment is not a rule with prerequisites.
-			return
 		case ';':
 			command = strings.TrimLeft(body[i+1:], " \t")
 		case '#':
@@ -177,11 +267,40 @@ func (p *parser) startRule(names, body string) {
 		}
 		body = body[:i]
 	}
-	deps := parseDependencies(foldLines(body))
+	body = foldLines(body)
+	if p.inspection != nil && evalCall.MatchString(body) {
+		p.inspection.HasDynamicRules = true
+	}
+	deps, err := parseDependencies(body, p.inspection != nil)
+	if err != nil {
+		return err
+	}
+	p.fields += len(deps)
+	if err := p.addNames(names, desc, deps); err != nil {
+		return err
+	}
+	if command != "" {
+		p.addRecipe(command)
+	}
+	return nil
+}
+
+func (p *parser) addNames(names string, desc commentInfo, deps []string) error {
 	start := len(p.targets)
-	for name := range strings.FieldsSeq(foldLines(names)) {
+	seen := make(map[string]bool)
+	for names != "" {
+		var name string
+		name, names = nextField(names, " \t")
+		name = unescapeName(name)
+		if name == "" || seen[name] || strings.HasPrefix(name, ".") {
+			continue
+		}
+		if p.inspection != nil && len(p.targets) >= maxDeclarations {
+			return fmt.Errorf("input exceeds the %d declaration limit", maxDeclarations)
+		}
+		seen[name] = true
 		p.targets = append(p.targets, Target{
-			Name:          unescapeName(name),
+			Name:          name,
 			Description:   desc.text,
 			CommentType:   desc.commentType,
 			Dependencies:  deps,
@@ -189,34 +308,38 @@ func (p *parser) startRule(names, body string) {
 		})
 	}
 	p.current = p.targets[start:]
-	if command != "" {
-		p.addRecipe(command)
-	}
+	return nil
 }
 
 // parseDependencies lists direct prerequisites that can be recognized
 // statically. Keep expressions together so their arguments cannot turn
 // into separate dependencies.
-func parseDependencies(body string) []string {
+func parseDependencies(body string, inspect bool) ([]string, error) {
 	var deps []string
 	for {
 		body = strings.TrimLeft(body, " \t")
-		if body == "" || body[0] == '|' {
-			return deps
+		if body == "" || (!inspect && body[0] == '|') {
+			return deps, nil
 		}
-		i := separator(body, " \t|")
-		if i < 0 {
-			i = len(body)
-		}
-		field := body[:i]
-		body = body[i:]
-		if strings.HasPrefix(field, "$") || strings.Contains(field, "%") {
+		if body[0] == '|' {
+			body = body[1:]
 			continue
 		}
-		// Preserve the graph's existing file-path heuristic.
-		if strings.Count(field, "/") > 1 || (strings.Contains(field, "/") && strings.Contains(field, ".")) {
+		var field string
+		field, body = nextField(body, " \t|")
+		field = unescapeName(field)
+		if !inspect && skipDependency(field) {
 			continue
 		}
-		deps = append(deps, unescapeName(field))
+		if inspect && len(deps) >= maxSourceFields {
+			return nil, fmt.Errorf("input exceeds the %d prerequisite limit", maxSourceFields)
+		}
+		deps = append(deps, field)
 	}
+}
+
+// Preserve the graph's existing file-path and expression heuristics.
+func skipDependency(field string) bool {
+	return strings.HasPrefix(field, "$") || strings.Contains(field, "%") ||
+		strings.Count(field, "/") > 1 || (strings.Contains(field, "/") && strings.Contains(field, "."))
 }

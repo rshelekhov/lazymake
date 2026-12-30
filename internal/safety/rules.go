@@ -38,6 +38,7 @@ type Rule struct {
 
 	// Some destructive operations require confirmation regardless of target names or flags.
 	fixedSeverity bool
+	builtin       bool
 
 	// Compiled patterns (cached for performance)
 	compiledPatterns []*regexp.Regexp
@@ -57,12 +58,19 @@ func (r *Rule) Compile() error {
 	return nil
 }
 
+// Only skip a standalone echo of one quoted literal. Substitutions,
+// redirections, pipelines and custom policies must still be inspected.
+var literalEcho = regexp.MustCompile("^[ \\t@+-]*echo[ \\t]+(?:\"[^\"$`\\\\]*\"|'[^'$]*')[ \\t]*$")
+
 // Matches checks if any recipe line matches this rule
 // Returns: (matched bool, matched line string)
 func (r *Rule) Matches(recipeLines []string) (bool, string) {
 	for _, line := range recipeLines {
 		for _, re := range r.compiledPatterns {
 			if re.MatchString(line) {
+				if r.builtin && literalEcho.MatchString(line) {
+					break
+				}
 				return true, line
 			}
 		}

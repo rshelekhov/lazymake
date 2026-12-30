@@ -1,12 +1,25 @@
 package executor
 
 import (
+	"errors"
 	"os"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 )
 
+func requireMake(t testing.TB) {
+	t.Helper()
+	if _, err := exec.LookPath("make"); errors.Is(err, exec.ErrNotFound) {
+		t.Skip("integration test requires make on PATH")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestExecuteSuccess(t *testing.T) {
+	requireMake(t)
 	// Create a simple test Makefile
 	tempDir := t.TempDir()
 	makefile := tempDir + "/Makefile"
@@ -30,23 +43,20 @@ test:
 
 	// Verify success
 	if result.Err != nil {
-		t.Errorf("Expected no error, got: %v", result.Err)
+		t.Fatalf("Expected no error, got: %v", result.Err)
 	}
 
 	if result.ExitCode != 0 {
 		t.Errorf("Expected exit code 0, got: %d", result.ExitCode)
 	}
 
-	if result.Output == "" {
-		t.Error("Expected non-empty output")
-	}
-
-	if result.Output[0:len(result.Output)-1] != "test successful" {
-		t.Logf("Output: %q", result.Output)
+	if strings.TrimSpace(result.Output) != "test successful" {
+		t.Errorf("Unexpected output: %q", result.Output)
 	}
 }
 
 func TestExecuteFailure(t *testing.T) {
+	requireMake(t)
 	// Create a Makefile with a failing target
 	tempDir := t.TempDir()
 	makefile := tempDir + "/Makefile"
@@ -79,6 +89,7 @@ fail:
 }
 
 func TestExecuteNonExistentTarget(t *testing.T) {
+	requireMake(t)
 	// Create an empty Makefile
 	tempDir := t.TempDir()
 	makefile := tempDir + "/Makefile"
@@ -112,6 +123,7 @@ func TestExecuteNonExistentTarget(t *testing.T) {
 }
 
 func TestExecuteWithOutput(t *testing.T) {
+	requireMake(t)
 	tempDir := t.TempDir()
 	makefile := tempDir + "/Makefile"
 
@@ -142,6 +154,7 @@ echo:
 }
 
 func TestExecuteTiming(t *testing.T) {
+	requireMake(t)
 	tempDir := t.TempDir()
 	makefile := tempDir + "/Makefile"
 
@@ -192,6 +205,7 @@ slow:
 }
 
 func TestExecuteExitCodes(t *testing.T) {
+	requireMake(t)
 	tests := []struct {
 		name         string
 		target       string
@@ -268,6 +282,7 @@ fail255:
 }
 
 func TestExecuteStderrAndStdout(t *testing.T) {
+	requireMake(t)
 	tempDir := t.TempDir()
 	makefile := tempDir + "/Makefile"
 
@@ -298,6 +313,7 @@ mixed:
 }
 
 func TestExecuteResultStructure(t *testing.T) {
+	requireMake(t)
 	tempDir := t.TempDir()
 	makefile := tempDir + "/Makefile"
 
@@ -348,16 +364,8 @@ test:
 	}
 }
 
-func TestExecuteCommandNotFound(t *testing.T) {
-	// This simulates a case where make command itself might not be found
-	// or some other non-exit error occurs
-	// We can't easily test this without modifying PATH, so we'll skip
-	// or test indirectly through the exit code -1 handling
-
-	t.Skip("Command not found scenario is difficult to test reliably")
-}
-
 func TestExecuteMultipleTargets(t *testing.T) {
+	requireMake(t)
 	tempDir := t.TempDir()
 	makefile := tempDir + "/Makefile"
 
@@ -394,6 +402,7 @@ three:
 }
 
 func TestExecuteConcurrent(t *testing.T) {
+	requireMake(t)
 	tempDir := t.TempDir()
 	makefile := tempDir + "/Makefile"
 
@@ -434,9 +443,7 @@ concurrent:
 
 func TestExecute_CommandNotFound_SetsAllFields(t *testing.T) {
 	// This test simulates an unreachable make binary, by temporarily altering PATH
-	oldPath := os.Getenv("PATH")
-	defer os.Setenv("PATH", oldPath)
-	os.Setenv("PATH", "/nonexistent") // Should fail to find 'make'
+	t.Setenv("PATH", t.TempDir())
 
 	start := time.Now()
 	result := Execute("anytarget", "makefile")
@@ -467,6 +474,7 @@ func TestExecute_CommandNotFound_SetsAllFields(t *testing.T) {
 }
 
 func TestExecute_ResultFields_AlwaysSetEvenOnFailure(t *testing.T) {
+	requireMake(t)
 	// Test various error scenarios: fail exit, missing target, command not found
 
 	cases := []struct {
@@ -534,6 +542,7 @@ func TestExecute_ResultFields_AlwaysSetEvenOnFailure(t *testing.T) {
 // executing them. Behavioral test — checks the on-disk side effect rather
 // than reaching into argv.
 func TestExecuteStreamingDryRun(t *testing.T) {
+	requireMake(t)
 	tempDir := t.TempDir()
 	makefile := tempDir + "/Makefile"
 	sentinel := tempDir + "/sentinel"
@@ -574,6 +583,7 @@ func TestExecuteStreamingDryRun(t *testing.T) {
 // TestExecuteStreamingNormalRunsCommands is a control test confirming the
 // non-dry-run path still produces the side effect.
 func TestExecuteStreamingNormalRunsCommands(t *testing.T) {
+	requireMake(t)
 	tempDir := t.TempDir()
 	makefile := tempDir + "/Makefile"
 	sentinel := tempDir + "/sentinel"
@@ -702,6 +712,7 @@ func TestBuildEnv(t *testing.T) {
 // TestExecuteStreaming_EnvIsPassedToMake verifies env vars actually reach
 // the spawned make process by echoing the variable from a recipe.
 func TestExecuteStreaming_EnvIsPassedToMake(t *testing.T) {
+	requireMake(t)
 	tempDir := t.TempDir()
 	makefile := tempDir + "/Makefile"
 
@@ -734,6 +745,7 @@ show-env:
 // is the closest "user flag was honored" check we can do without
 // reaching into argv.
 func TestExecuteStreaming_FlagsReachMake(t *testing.T) {
+	requireMake(t)
 	tempDir := t.TempDir()
 	makefile := tempDir + "/Makefile"
 	sentinel := tempDir + "/flags-sentinel"
@@ -769,6 +781,7 @@ func contains(s, substr string) bool {
 
 // Benchmark test
 func BenchmarkExecute(b *testing.B) {
+	requireMake(b)
 	tempDir := b.TempDir()
 	makefile := tempDir + "/Makefile"
 

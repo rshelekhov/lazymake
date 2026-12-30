@@ -18,19 +18,20 @@ const (
 	maxConfigBytes = 1 << 20
 )
 
-// readListInput keeps the selected file open through parsing. Reopening its
+// readInspectionInput keeps the selected file open through parsing. Reopening its
 // pathname after validation would let a replaced symlink bypass the root.
-func readListInput(cmd *cobra.Command) (string, []makefile.Target, error) {
-	file, path, err := openListInput(cmd)
+func readInspectionInput[T any](cmd *cobra.Command, parse func(io.Reader) (T, error)) (string, T, error) {
+	file, path, err := openInspectionInput(cmd)
 	if err != nil {
-		return "", nil, err
+		var zero T
+		return "", zero, err
 	}
 	defer file.Close()
-	targets, err := makefile.ParseReader(file)
-	return path, targets, err
+	result, err := parse(file)
+	return path, result, err
 }
 
-func openListInput(cmd *cobra.Command) (*os.File, string, error) {
+func openInspectionInput(cmd *cobra.Command) (*os.File, string, error) {
 	flag := cmd.Flags().Lookup("file")
 	explicit := flag != nil && flag.Changed
 	var path string
@@ -56,24 +57,58 @@ func openListInput(cmd *cobra.Command) (*os.File, string, error) {
 		return discoverMakefile(root)
 	}
 
-	// An explicit path outside the working directory is a user choice.
-	// Keep local paths (including absolute ones) confined even with -f.
-	local := path
-	if filepath.IsAbs(path) {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return nil, "", err
-		}
-		if rel, err := filepath.Rel(cwd, path); err == nil {
-			local = rel
-		}
+	local, err := inspectionPath(path, explicit)
+	if err != nil {
+		return nil, "", err
 	}
 	if explicit && !filepath.IsLocal(local) {
-		file, err := openRegular(nil, path, 0)
+		// Even an external selection must name the actual file. Never
+		// follow a substituted final symlink outside the project root.
+		file, err := openRegular(nil, path, true)
 		return file, path, err
 	}
 	file, err := openProjectFile(root, local)
 	return file, path, err
+}
+
+// A caller can spell the same project as ../project or use an alias of
+// the working directory (for example /tmp vs /private/tmp on macOS).
+// Rebase at that directory, without resolving the untrusted leaf or any
+// symlinks below it. The actual open is still performed through os.Root.
+func inspectionPath(path string, explicit bool) (string, error) {
+	if filepath.IsLocal(path) {
+		return path, nil
+	}
+	if !explicit && !filepath.IsAbs(path) {
+		return path, nil
+	}
+	base, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if rel, err := filepath.Rel(base, absolute); err == nil && filepath.IsLocal(rel) {
+		return rel, nil
+	}
+	if !explicit {
+		return path, nil
+	}
+	cwd, err := os.Stat(".")
+	if err != nil {
+		return "", err
+	}
+	for dir := filepath.Dir(absolute); ; dir = filepath.Dir(dir) {
+		info, err := os.Stat(dir)
+		if err == nil && os.SameFile(cwd, info) {
+			return filepath.Rel(dir, absolute)
+		}
+		if dir == filepath.Dir(dir) {
+			return path, nil
+		}
+	}
 }
 
 func discoverMakefile(root *os.Root) (*os.File, string, error) {
@@ -94,7 +129,7 @@ func discoverMakefile(root *os.Root) (*os.File, string, error) {
 
 func openProjectFile(root *os.Root, path string) (*os.File, error) {
 	if root != nil {
-		return openRegular(root, path, 0)
+		return openRegular(root, path, false)
 	}
 	// Search-only directories cannot be opened as an os.Root on some
 	// systems. Only a direct child with symlink following disabled is safe.
@@ -102,15 +137,18 @@ func openProjectFile(root *os.Root, path string) (*os.File, error) {
 	if noFollow == 0 || !filepath.IsLocal(path) || filepath.Base(path) != path {
 		return nil, fmt.Errorf("cannot safely open %q in this directory", path)
 	}
-	return openRegular(nil, path, noFollow)
+	return openRegular(nil, path, true)
 }
 
-func openRegular(root *os.Root, path string, flags int) (*os.File, error) {
+func openRegular(root *os.Root, path string, rejectSymlink bool) (*os.File, error) {
 	stat, open := os.Stat, os.OpenFile
+	flags := os.O_RDONLY | nonBlock
 	if root != nil {
 		stat, open = root.Stat, root.OpenFile
-	} else if flags != 0 {
+	} else if rejectSymlink {
+		// Still reject symlinks on platforms without O_NOFOLLOW.
 		stat = os.Lstat
+		flags |= noFollow
 	}
 	info, err := stat(path)
 	if err != nil {
@@ -122,7 +160,7 @@ func openRegular(root *os.Root, path string, flags int) (*os.File, error) {
 
 	// A FIFO substituted after Stat must not block Open. Check the actual
 	// descriptor before reading any bytes.
-	file, err := open(path, os.O_RDONLY|nonBlock|flags, 0)
+	file, err := open(path, flags, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +185,7 @@ func configuredPath(root *os.Root) (string, error) {
 		if homeErr != nil {
 			return "", nil
 		}
-		file, err = openRegular(nil, filepath.Join(home, configName), 0)
+		file, err = openRegular(nil, filepath.Join(home, configName), false)
 		if errors.Is(err, os.ErrNotExist) {
 			return "", nil
 		}
