@@ -25,8 +25,8 @@ This directory contains detailed guides and feature documentation to help you ge
 
 ## Product Planning
 
-- [Product Roadmap](product-roadmap.md) - Recommended product direction, phases, risks, and success metrics
-- [GitHub Issues Backlog](github-issues-backlog.md) - Ready-to-create issue drafts grouped by milestone
+- [Product roadmap](product-roadmap.md) - Work in v0.6.0, release checks and future priorities
+- [Issue drafts](github-issues-backlog.md) - Ideas and acceptance criteria for future contributions
 
 ## Contributing
 
@@ -35,7 +35,7 @@ See [CONTRIBUTING.md](../CONTRIBUTING.md) for contribution guidelines.
 ## Other Resources
 
 - [Main README](../README.md) - Quick start and overview
-- [Example Configuration](./.lazymake.example.yaml) - Fully commented configuration examples
+- [Example Configuration](../.lazymake.example.yaml) - Fully commented configuration examples
 - [Example Makefiles](../examples/)
   - [dangerous.mk](../examples/dangerous.mk) - Demonstration of safety features
   - [highlighting.mk](../examples/highlighting.mk) - Multi-language syntax highlighting examples

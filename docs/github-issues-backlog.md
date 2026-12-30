@@ -1,98 +1,15 @@
-# GitHub Issues Backlog
+# GitHub issue drafts
 
-This document contains ready-to-create issue drafts for the next product phases of lazymake.
-The `v0.4.0` backlog has already been delivered in `0.4.0` and `0.4.1`; the issues below focus on open product work.
+See the [roadmap](product-roadmap.md) for current priorities. These draft numbers are local to this document. They carry no release commitment.
 
-All issue drafts are written in English so they can be pasted directly into GitHub.
+## Interactive execution
 
-## `v0.5.0` Safe Execution
-
-### 1) Add dry-run / explain mode for target execution
-
-- Milestone: `v0.5.0`
-- Labels: `enhancement`, `area:tui`, `area:executor`, `priority:P0`
-
-### Summary
-Provide a session-wide dry-run mode so users can preview what `make` would execute without actually running commands.
-
-### Why this matters
-Dry-run is the clearest next step for lazymake's safety and onboarding story. It reduces fear when exploring unfamiliar repositories and fits naturally with dangerous target detection.
-
-### Acceptance Criteria
-- User can start lazymake in dry-run mode via CLI and config.
-- Dry-run execution uses `make -n`.
-- UI clearly indicates dry-run mode in list, executing, and output views.
-- Dry-run does not write history, exports, or shell integration entries.
-- Dangerous targets still show confirmation before dry-run execution.
-
-### Dependencies
-- None
-
-### 2) Add interactive execution parameters (environment variables and make flags)
-
-- Milestone: `v0.5.0`
-- Labels: `enhancement`, `area:tui`, `area:executor`, `priority:P0`
-
-### Summary
-Add a pre-run flow that lets users pass temporary environment variables and make flags per execution.
-
-### Why this matters
-Many real workflows are not just `make build`; they are `ENV=prod make deploy -j4`. Without this, users still need to drop back to the shell for important cases.
-
-### Acceptance Criteria
-- User can enter key/value environment variables before execution.
-- User can enter make flags such as `-j4`, `-k`, or `--always-make`.
-- Command construction is safe and deterministic.
-- Cancel path returns to the list without execution.
-- Output and history clearly reflect the chosen parameters.
-
-### Dependencies
-- Should share execution plumbing with dry-run where possible
-
-### 3) Add saved run presets per target and Makefile
-
-- Milestone: `v0.5.0`
-- Labels: `enhancement`, `area:tui`, `area:history`, `priority:P1`
-
-### Summary
-Allow users to save named presets for a target, including environment variables and make flags.
-
-### Why this matters
-Presets turn lazymake from a browser into a repeatable execution console for real project workflows.
-
-### Acceptance Criteria
-- Presets are stored per Makefile and target.
-- User can create, select, update, and delete presets.
-- Last-used preset is easy to reuse.
-- Presets survive restart.
-- Missing or renamed targets are handled gracefully.
-
-### Dependencies
-- Interactive execution parameters
-
-### 4) Add rerun-last flow with previous parameters
-
-- Milestone: `v0.5.0`
-- Labels: `enhancement`, `area:tui`, `area:history`, `priority:P1`
-
-### Summary
-Add a shortcut to rerun the most recent execution with the same runtime parameters.
-
-### Why this matters
-This is the fastest path to making lazymake part of daily development loops.
-
-### Acceptance Criteria
-- Shortcut is available from the main list view.
-- Rerun includes previous environment variables and make flags.
-- UI confirms what is about to run.
-- Works after restart when history exists.
-
-### Dependencies
-- Interactive execution parameters
+Drafts 1–4 shipped in [v0.5.0](https://github.com/rshelekhov/lazymake/releases/tag/v0.5.0). They covered dry runs, run parameters, saved presets and repeating the last execution.
 
 ### 5) Add TUI flow tests for execution modes and side effects
 
-- Milestone: `v0.5.0`
+Follow the existing [issue #34](https://github.com/rshelekhov/lazymake/issues/34) for this work.
+
 - Labels: `testing`, `area:tui`, `priority:P1`
 
 ### Summary
@@ -110,15 +27,14 @@ Execution behavior is now central product logic. It should not rely only on manu
 - Dry-run
 - Interactive execution parameters
 
-## `v0.6.0` Compatibility
+## Compatibility
 
-### 6) Parser v2: hybrid model using static parse plus make metadata
+### 6) Explore optional Make metadata for trusted projects
 
-- Milestone: `v0.6.0`
 - Labels: `enhancement`, `area:parser`, `priority:P0`
 
 ### Summary
-Introduce a hybrid parsing strategy that combines static parsing with `make` metadata such as `make -qp`.
+Explore using Make metadata in the interactive browser with explicit opt-in for trusted projects. Keep `list`, `explain` and `check` fully static.
 
 ### Why this matters
 Parser accuracy is the biggest adoption ceiling for more complex or mature repositories.
@@ -134,7 +50,6 @@ Parser accuracy is the biggest adoption ceiling for more complex or mature repos
 
 ### 7) Add compatibility fixture suite for complex Makefiles
 
-- Milestone: `v0.6.0`
 - Labels: `testing`, `area:parser`, `priority:P1`
 
 ### Summary
@@ -150,11 +65,10 @@ Parser work needs product-level regression protection, not only unit-level corre
 - Failures show useful diffs.
 
 ### Dependencies
-- Parser v2
+- None. The fixtures can document current limitations before the parser changes.
 
 ### 8) Surface parser confidence and unsupported constructs in the UI
 
-- Milestone: `v0.6.0`
 - Labels: `enhancement`, `area:parser`, `area:tui`, `priority:P1`
 
 ### Summary
@@ -169,11 +83,10 @@ Trust is product-critical. Clear warnings are better than polished but misleadin
 - Warnings do not block normal workflows unless execution would be misleading.
 
 ### Dependencies
-- Parser v2
+- Compatibility fixtures
 
 ### 9) Improve support for included and generated Makefiles
 
-- Milestone: `v0.6.0`
 - Labels: `enhancement`, `area:parser`, `priority:P1`
 
 ### Summary
@@ -188,13 +101,12 @@ This is a common source of "missing target" confusion in real projects.
 - Docs explain supported and unsupported cases.
 
 ### Dependencies
-- Parser v2
+- Compatibility fixtures
 
-## `v0.7.0` Team and CI Workflows
+## Team and CI workflows
 
 ### 10) Export dependency graphs to DOT and Mermaid
 
-- Milestone: `v0.7.0`
 - Labels: `enhancement`, `area:graph`, `priority:P1`
 
 ### Summary
@@ -212,29 +124,26 @@ It extends lazymake beyond the local TUI and strengthens onboarding and architec
 ### Dependencies
 - None
 
-### 11) Add headless CLI outputs for targets, variables, and graph metadata
+### 11) Extend machine-readable output for variables and graphs
 
-- Milestone: `v0.7.0`
 - Labels: `enhancement`, `area:cli`, `area:parser`, `priority:P1`
 
 ### Summary
-Expose selected lazymake insights through machine-readable CLI commands.
+[`list`](guides/list.md) already exposes target metadata and [`explain`](guides/explain.md) exposes the reachable dependency graph. Explore additional static variable and graph metadata for scripts.
 
 ### Why this matters
 Teams should be able to use lazymake in scripts, docs generation, and CI checks.
 
 ### Acceptance Criteria
-- CLI can output target metadata in JSON.
-- CLI can output graph metadata in JSON or another machine-readable format.
-- CLI can output variable metadata in JSON.
-- Commands reuse the same parsing rules as the TUI.
+- Existing version 1 JSON consumers continue to work.
+- Graph output distinguishes declared names from unresolved prerequisites.
+- Variable metadata stays literal and excludes process environment values.
 
 ### Dependencies
-- Parser v2
+- Compatibility fixtures
 
 ### 12) Add preset import/export for team sharing
 
-- Milestone: `v0.7.0`
 - Labels: `enhancement`, `area:tui`, `area:history`, `priority:P2`
 
 ### Summary
@@ -251,11 +160,10 @@ This turns personal convenience into team workflow standardization.
 ### Dependencies
 - Saved run presets
 
-## `v0.8.0` Intelligence
+## Run history and performance
 
 ### 13) Add run diff between current and previous executions
 
-- Milestone: `v0.8.0`
 - Labels: `enhancement`, `area:history`, `area:tui`, `priority:P1`
 
 ### Summary
@@ -274,7 +182,6 @@ This is a practical debugging feature that increases the value of historical dat
 
 ### 14) Add richer performance insights and bottleneck hints
 
-- Milestone: `v0.8.0`
 - Labels: `enhancement`, `area:history`, `area:graph`, `priority:P2`
 
 ### Summary
@@ -289,12 +196,11 @@ lazymake already stores useful execution context; the next step is to convert it
 - Insights are visible but non-intrusive.
 
 ### Dependencies
-- Parser v2
+- Compatibility fixtures
 - Stable execution history
 
 ### 15) Add smart target grouping based on usage and risk
 
-- Milestone: `v0.8.0`
 - Labels: `enhancement`, `area:tui`, `priority:P2`
 
 ### Summary
