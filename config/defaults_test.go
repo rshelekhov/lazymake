@@ -79,8 +79,8 @@ func TestSafetyDefaultsMatchDocumented(t *testing.T) {
 }
 
 func TestBuiltinSafetyRulesCount(t *testing.T) {
-	count := len(safety.BuiltinRules)
-	if count != 36 {
-		t.Errorf("expected 36 built-in safety rules, got %d — update docs if rules were added/removed", count)
+	const documentedCount = 40
+	if count := len(safety.BuiltinRules); count != documentedCount {
+		t.Errorf("expected %d built-in safety rules, got %d — update docs if rules were added/removed", documentedCount, count)
 	}
 }

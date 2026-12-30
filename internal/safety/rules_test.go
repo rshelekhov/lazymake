@@ -484,6 +484,44 @@ func TestRuleMatching(t *testing.T) {
 	}
 }
 
+func TestDigitalOceanDeletion(t *testing.T) {
+	checker, err := NewChecker(&Config{Enabled: true, EnabledRules: []string{"digitalocean-destructive"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		recipe string
+		match  bool
+	}{
+		{"doctl --context prod compute droplet delete 12345 --force", true},
+		{"@doctl --context=$(DO_CONTEXT) compute droplet rm 12345 -f", true},
+		{`doctl --config config.yaml --context "my project" compute droplet del web`, true},
+		{"doctl compute d d web", true},
+		{"doctl --verbose compute --context=prod droplet rm web", true},
+		{"doctl kubernetes cluster delete example", true},
+		{"doctl k8s cluster rm example --force", true},
+		{"doctl kube clusters d example", true},
+		{"doctl databases delete 12345", true},
+		{"doctl db rm 12345 -f", true},
+		{"doctl databases --context prod rm 12345 --force", true},
+		{"doctl --context=prod compute droplet list", false},
+		{"doctl kubernetes cluster get example", false},
+		{"doctl databases list", false},
+		{"doctl compute droplet delete-preview", false},
+		{"doctl databases dump", false},
+		{"mydoctl databases delete 12345", false},
+		{"doctl --context prod version && echo compute droplet delete", false},
+	} {
+		t.Run(tt.recipe, func(t *testing.T) {
+			got := checker.CheckTarget(makefile.Target{Name: "ops", Recipe: []string{tt.recipe}})
+			if matched := got != nil; matched != tt.match {
+				t.Errorf("expected match=%v, got %v", tt.match, matched)
+			}
+		})
+	}
+}
+
 func TestContextAwareSeverityAdjustment(t *testing.T) {
 	tests := []struct {
 		name             string

@@ -36,6 +36,9 @@ type Rule struct {
 	Description string   // User-friendly explanation of the danger
 	Suggestion  string   // Optional: safer alternative command
 
+	// Some destructive operations require confirmation regardless of target names or flags.
+	fixedSeverity bool
+
 	// Compiled patterns (cached for performance)
 	compiledPatterns []*regexp.Regexp
 }

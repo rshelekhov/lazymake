@@ -1,5 +1,17 @@
 package safety
 
+import "strings"
+
+// doctl accepts global flags before and between subcommands. Keep each
+// subcommand and its aliases separate so a flag cannot span shell commands.
+func doctlPattern(subcommands ...string) string {
+	const value = `(?:"[^"]*"|'[^']*'|[^\s;&|]+)`
+	const option = `(?:--(?:context|config|access-token|api-url|output|http-retry-max|http-retry-wait-min|http-retry-wait-max)|-[ctuo])(?:=|\s+)` + value
+	const toggle = `--(?:verbose|trace|interactive|show)(?:=(?:true|false))?|-v`
+	const separator = `\s+(?:(?:` + option + `|` + toggle + `)\s+)*`
+	return `\bdoctl` + separator + strings.Join(subcommands, separator) + `(?:\s|[;&|]|$)`
+}
+
 // BuiltinRules contains all default dangerous command patterns
 // These rules are always available unless explicitly disabled in config
 var BuiltinRules = []Rule{
@@ -474,23 +486,25 @@ var BuiltinRules = []Rule{
 	},
 
 	{
-		ID:       "digitalocean-destructive",
-		Severity: SeverityCritical,
+		ID:            "digitalocean-destructive",
+		Severity:      SeverityCritical,
+		fixedSeverity: true,
 		Patterns: []string{
-			`doctl\s+compute\s+droplet\s+delete`,
-			`doctl\s+kubernetes\s+cluster\s+delete`,
-			`doctl\s+databases\s+delete`,
+			doctlPattern(`compute`, `(?:droplet|d)`, `(?:delete|del|d|rm)`),
+			doctlPattern(`(?:kubernetes|kube|k8s|k)`, `(?:clusters?|c)`, `(?:delete|d|rm)`),
+			doctlPattern(`(?:databases?|dbs?|d)`, `(?:delete|rm)`),
 		},
 		Description: "Deletes DigitalOcean droplets, Kubernetes clusters, or managed databases. This destroys cloud infrastructure and data permanently.",
-		Suggestion:  "Verify resource IDs with 'doctl compute droplet list' and confirm active context with 'doctl auth list' first.",
+		Suggestion:  "Check the selected context and verify the resource with 'doctl compute droplet list', 'doctl kubernetes cluster list' or 'doctl databases list'.",
 	},
 
 	{
-		ID:       "influxdb-delete",
-		Severity: SeverityCritical,
+		ID:            "influxdb-delete",
+		Severity:      SeverityCritical,
+		fixedSeverity: true, // -i selects a bucket ID in InfluxDB.
 		Patterns: []string{
-			`influx\s+delete\b`,
-			`influx\s+bucket\s+delete\b`,
+			`\binflux\s+delete\b`,
+			`\binflux\s+bucket\s+delete\b`,
 		},
 		Description: "Deletes time-series data or buckets from InfluxDB. Deleted points and buckets cannot be recovered without a backup.",
 		Suggestion:  "Verify bucket and time range before deleting. Take a backup with 'influx backup' first.",
@@ -500,7 +514,7 @@ var BuiltinRules = []Rule{
 		ID:       "composer-global-remove",
 		Severity: SeverityWarning,
 		Patterns: []string{
-			`composer\s+global\s+remove`,
+			`\bcomposer\s+global\s+remove\b`,
 		},
 		Description: "Removes globally installed PHP packages via Composer. May break global CLI tools.",
 		Suggestion:  "Check installed global packages with 'composer global show' before removing.",
@@ -510,8 +524,8 @@ var BuiltinRules = []Rule{
 		ID:       "svn-hg-destructive",
 		Severity: SeverityWarning,
 		Patterns: []string{
-			`svn\s+delete\b`,
-			`hg\s+strip\b`,
+			`\bsvn\s+delete\b`,
+			`\bhg\s+strip\b`,
 		},
 		Description: "Deletes Subversion paths or strips Mercurial changesets from repository history.",
 		Suggestion:  "Verify target paths or revisions before running. Keep a backup bundle before stripping history.",

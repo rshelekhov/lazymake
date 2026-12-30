@@ -33,22 +33,23 @@ safety:
     - distclean      # Deep cleanup
     - reset-dev-db   # Known safe development operation
 
-  # Enable only specific built-in rules (omit to enable all 36 rules)
+  # Enable only specific built-in rules (omit to enable all 40 rules)
   # Useful if you only care about certain types of dangerous operations
   #
-  # Available rules (36 total):
+  # Available rules (40 total):
   #   Critical: rm-rf-root, disk-wipe, database-drop, git-force-push,
   #     terraform-destroy, kubectl-delete, aws-s3-delete,
   #     cloud-instance-terminate, curl-pipe-shell, aws-destructive,
   #     gcp-destructive, azure-destructive, heroku-destructive,
-  #     redis-flush, cassandra-drop, crontab-remove, iptables-flush
+  #     digitalocean-destructive, redis-flush, cassandra-drop,
+  #     influxdb-delete, crontab-remove, iptables-flush
   #   Warning: docker-system-prune, git-reset-hard, npm-uninstall-all,
   #     package-remove, chmod-777, firewall-flush, process-kill-force,
   #     helm-delete, ssh-key-delete, env-file-overwrite,
-  #     git-branch-delete-force, git-reflog-expire,
+  #     git-branch-delete-force, git-reflog-expire, svn-hg-destructive,
   #     docker-swarm-destructive, podman-system-reset, pip-uninstall-all,
-  #     go-clean-modcache, systemctl-critical-services, killall-force,
-  #     deployment-commands
+  #     go-clean-modcache, composer-global-remove, systemctl-critical-services,
+  #     killall-force, deployment-commands
   #
   # Example: Only check for the most critical operations
   # enabled_rules:
