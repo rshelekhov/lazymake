@@ -20,29 +20,60 @@ const (
 )
 
 type analysis struct {
-	Report
-	edges, commands, textBytes int
-	err                        error
+	Summary
+	Diagnostics      []Diagnostic
+	checker          *safety.Checker
+	variableReported map[string]bool
+	edges, textBytes int
+	err              error
+}
+
+func newAnalysis() (*analysis, error) {
+	// Never accept safety policy from the repository under inspection.
+	checker, err := safety.NewChecker(nil)
+	if err != nil {
+		return nil, err
+	}
+	return &analysis{
+		Summary: Summary{HighestSeverity: "none"}, Diagnostics: []Diagnostic{},
+		checker: checker, variableReported: make(map[string]bool),
+	}, nil
 }
 
 func (r *analysis) reserve(rules []makefile.Target) error {
 	for _, rule := range rules {
 		r.edges += len(rule.Dependencies)
-		r.commands += len(rule.Recipe)
-		if r.edges > maxEdges || r.commands > maxCommands {
+		if r.edges > maxEdges {
 			return errors.New("expanded prerequisite or recipe limit exceeded")
 		}
-		r.textBytes += len(rule.Name) + len(rule.Description)
+		r.textBytes += len(rule.Description)
 		for _, dep := range rule.Dependencies {
 			r.textBytes += len(dep)
 		}
+		size := 0
 		for _, cmd := range rule.Recipe {
-			r.textBytes += len(rule.Name) + len(cmd)
+			size += len(cmd)
 		}
-		if r.textBytes > maxTextBytes {
-			return errors.New("expanded Makefile text limit exceeded")
+		if err := r.reserveRecipe(rule.Name, len(rule.Recipe), size); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func (r *analysis) reserveRecipe(name string, commands, size int) error {
+	r.CommandCount += commands
+	if r.CommandCount > maxCommands {
+		return errors.New("expanded prerequisite or recipe limit exceeded")
+	}
+	// Charge the name once for the declaration and once per command.
+	// Check before multiplying so a long owner cannot overflow a 32-bit int.
+	r.textBytes += size
+	copies := 1 + commands
+	if r.textBytes > maxTextBytes || len(name) > (maxTextBytes-r.textBytes)/copies {
+		return errors.New("expanded Makefile text limit exceeded")
+	}
+	r.textBytes += copies * len(name)
 	return nil
 }
 
@@ -61,7 +92,7 @@ func Analyze(path, root string, source makefile.Inspection) (Report, error) {
 	if len(rules[root]) == 0 {
 		return Report{}, fmt.Errorf("unknown target %q in %s", root, path)
 	}
-	checker, err := safety.NewChecker(nil)
+	report, err := newAnalysis()
 	if err != nil {
 		return Report{}, err
 	}
@@ -70,7 +101,6 @@ func Analyze(path, root string, source makefile.Inspection) (Report, error) {
 	// materialize merged edges for names actually reached from the root.
 	deps := make(map[string][]string)
 	dynamic := make(map[string][]string)
-	var report analysis
 	order, cycles, err := graph.DependencyOrder(root, func(name string) ([]string, bool, error) {
 		declarations, ok := rules[name]
 		if !ok {
@@ -85,12 +115,8 @@ func Analyze(path, root string, source makefile.Inspection) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	report.Report = Report{
-		SchemaVersion: 1, Makefile: path, Target: root,
-		Targets:     make([]Target, 0, len(order)),
-		Diagnostics: []Diagnostic{},
-		Summary:     Summary{TargetCount: len(order), HighestSeverity: "none"},
-	}
+	targets := make([]Target, 0, len(order))
+	report.TargetCount = len(order)
 	report.fileDiagnostics(source)
 	for _, cycle := range cycles {
 		report.note("cycle", cycle[0], "Dependency cycle: "+strings.Join(cycle, " -> "))
@@ -102,13 +128,16 @@ func Analyze(path, root string, source makefile.Inspection) (Report, error) {
 		if len(target.Recipe) == 0 && !target.IsPatternRule && mayUsePattern(name, patterns, &patternBudget) {
 			report.note("implicit_rule", name, "No explicit recipe found. A pattern rule may supply one. Implicit rules were not resolved.")
 		}
-		report.checkCommands(&target, checker)
+		report.checkCommands(&target)
 		if report.err != nil {
 			return Report{}, report.err
 		}
-		report.Targets = append(report.Targets, target)
+		targets = append(targets, target)
 	}
-	return report.Report, nil
+	return Report{
+		SchemaVersion: 1, Makefile: path, Target: root,
+		Targets: targets, Diagnostics: report.Diagnostics, Summary: report.Summary,
+	}, nil
 }
 
 // This is an advisory check only. If comparing every pattern becomes too
@@ -181,41 +210,44 @@ func (r *analysis) collectTarget(rules []makefile.Target, deps []string) Target 
 		}
 		t.Recipe = append(t.Recipe, rule.Recipe...)
 	}
-	r.Summary.CommandCount += len(t.Recipe)
 	return t
 }
 
-func (r *analysis) checkCommands(t *Target, checker *safety.Checker) {
-	hasVariable := false
+func (r *analysis) checkCommands(t *Target) {
 	for _, cmd := range t.Recipe {
-		if r.err != nil {
+		r.checkCommand(t.Name, cmd, func(f Finding) {
+			t.Safety = append(t.Safety, f)
+		})
+	}
+}
+
+// CheckTarget returns the first match per rule. Give it one logical command
+// at a time, joining continuations only for matching, never for display.
+func (r *analysis) checkCommand(name, cmd string, emit func(Finding)) {
+	if r.err != nil {
+		return
+	}
+	if strings.Contains(cmd, "$") && !r.variableReported[name] {
+		r.variableReported[name] = true
+		r.note("unresolved_variable", name, "Recipe contains unexpanded variables or expressions. Safety matches may be incomplete.")
+	}
+	result := r.checker.CheckTarget(makefile.Target{
+		Name: name, Recipe: []string{strings.ReplaceAll(cmd, "\\\n", "")},
+	})
+	if result == nil {
+		return
+	}
+	for _, match := range result.Matches {
+		r.textBytes += len(name) + len(cmd) + len(match.Rule.ID) + len(match.Rule.Description) + len(match.Rule.Suggestion)
+		if r.textBytes > maxTextBytes {
+			r.err = errors.New("safety report text limit exceeded")
 			return
 		}
-		hasVariable = hasVariable || strings.Contains(cmd, "$")
-		// CheckTarget reports the first match per rule. Check commands
-		// individually so an earlier match cannot hide a higher severity.
-		// Join continuations only for matching, keeping the original for display.
-		result := checker.CheckTarget(makefile.Target{
-			Name: t.Name, Recipe: []string{strings.ReplaceAll(cmd, "\\\n", "")},
+		emit(Finding{
+			RuleID: match.Rule.ID, Severity: strings.ToLower(match.Severity.String()),
+			MatchedLine: cmd, Description: match.Rule.Description, Suggestion: match.Rule.Suggestion,
 		})
-		if result == nil {
-			continue
-		}
-		for _, match := range result.Matches {
-			r.textBytes += len(t.Name) + len(cmd) + len(match.Rule.ID) + len(match.Rule.Description) + len(match.Rule.Suggestion)
-			if r.textBytes > maxTextBytes {
-				r.err = errors.New("safety report text limit exceeded")
-				return
-			}
-			t.Safety = append(t.Safety, Finding{
-				RuleID: match.Rule.ID, Severity: strings.ToLower(match.Severity.String()),
-				MatchedLine: cmd, Description: match.Rule.Description, Suggestion: match.Rule.Suggestion,
-			})
-			r.Summary.count(match.Severity)
-		}
-	}
-	if hasVariable {
-		r.note("unresolved_variable", t.Name, "Recipe contains unexpanded variables or expressions. Safety matches may be incomplete.")
+		r.count(match.Severity)
 	}
 }
 

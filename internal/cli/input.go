@@ -10,7 +10,6 @@ import (
 
 	"github.com/rshelekhov/lazymake/internal/makefile"
 	"github.com/spf13/cobra"
-	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -57,58 +56,8 @@ func openInspectionInput(cmd *cobra.Command) (*os.File, string, error) {
 		return discoverMakefile(root)
 	}
 
-	local, err := inspectionPath(path, explicit)
-	if err != nil {
-		return nil, "", err
-	}
-	if explicit && !filepath.IsLocal(local) {
-		// Even an external selection must name the actual file. Never
-		// follow a substituted final symlink outside the project root.
-		file, err := openRegular(nil, path, true)
-		return file, path, err
-	}
-	file, err := openProjectFile(root, local)
+	file, err := openNamedFile(root, filepath.FromSlash(path), explicit)
 	return file, path, err
-}
-
-// A caller can spell the same project as ../project or use an alias of
-// the working directory (for example /tmp vs /private/tmp on macOS).
-// Rebase at that directory, without resolving the untrusted leaf or any
-// symlinks below it. The actual open is still performed through os.Root.
-func inspectionPath(path string, explicit bool) (string, error) {
-	if filepath.IsLocal(path) {
-		return path, nil
-	}
-	if !explicit && !filepath.IsAbs(path) {
-		return path, nil
-	}
-	base, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	if rel, err := filepath.Rel(base, absolute); err == nil && filepath.IsLocal(rel) {
-		return rel, nil
-	}
-	if !explicit {
-		return path, nil
-	}
-	cwd, err := os.Stat(".")
-	if err != nil {
-		return "", err
-	}
-	for dir := filepath.Dir(absolute); ; dir = filepath.Dir(dir) {
-		info, err := os.Stat(dir)
-		if err == nil && os.SameFile(cwd, info) {
-			return filepath.Rel(dir, absolute)
-		}
-		if dir == filepath.Dir(dir) {
-			return path, nil
-		}
-	}
 }
 
 func discoverMakefile(root *os.Root) (*os.File, string, error) {
@@ -145,9 +94,13 @@ func openRegular(root *os.Root, path string, rejectSymlink bool) (*os.File, erro
 	flags := os.O_RDONLY | nonBlock
 	if root != nil {
 		stat, open = root.Stat, root.OpenFile
-	} else if rejectSymlink {
+	}
+	if rejectSymlink {
 		// Still reject symlinks on platforms without O_NOFOLLOW.
 		stat = os.Lstat
+		if root != nil {
+			stat = root.Lstat
+		}
 		flags |= noFollow
 	}
 	info, err := stat(path)
@@ -201,11 +154,5 @@ func configuredPath(root *os.Root) (string, error) {
 	if len(data) > maxConfigBytes {
 		return "", errors.New(".lazymake.yaml exceeds 1 MiB")
 	}
-	var cfg struct {
-		Makefile string `yaml:"makefile"`
-	}
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return "", errors.New("invalid .lazymake.yaml")
-	}
-	return cfg.Makefile, nil
+	return inspectionConfigPath(data)
 }

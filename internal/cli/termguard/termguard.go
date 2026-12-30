@@ -7,13 +7,20 @@ import "os"
 // On a TTY this writes an OSC sequence to stdout before Cobra can run. Keep
 // this package dependent only on os so it initializes before termenv.
 func init() {
+	if IsInspection() {
+		_ = os.Setenv("TERM", "dumb")
+	}
+}
+
+// IsInspection identifies static commands before Cobra parses their flags.
+func IsInspection() bool {
 	for i := 1; i < len(os.Args); i++ {
 		switch os.Args[i] {
 		case "-f", "--file":
 			i++ // A TUI invocation can point to a file named after a command.
-		case "list", "explain":
-			_ = os.Setenv("TERM", "dumb")
-			return
+		case "list", "explain", "check":
+			return true
 		}
 	}
+	return false
 }

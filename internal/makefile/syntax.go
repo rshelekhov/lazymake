@@ -121,7 +121,7 @@ func CanonicalName(s string) string {
 var (
 	nameEscapes      = strings.NewReplacer(`\#`, "#", `\;`, ";", `\ `, " ", "\\\t", "\t", `\:`, ":", `\|`, "|", `\=`, "=")
 	defineStart      = regexp.MustCompile(`^(?:(?:override|export|private)[ \t]+)*define[ \t]+([^ \t:=+?!]+)`)
-	conditional      = regexp.MustCompile(`^(ifeq|ifneq|ifdef|ifndef|else|endif)([ \t]|$)`)
+	conditional      = regexp.MustCompile(`^(ifeq|ifneq|ifdef|ifndef|else|endif)([ \t#]|$)`)
 	includeDirective = regexp.MustCompile(`^(-?include|sinclude)[ \t]+[^ \t:=#]`)
 	evalCall         = regexp.MustCompile(`\$[({]eval[ \t]`)
 	extraPrereqs     = regexp.MustCompile(`^(?:(?:override|export|private)[ \t]+)*\.EXTRA_PREREQS[ \t]*[:+?!]*=`)

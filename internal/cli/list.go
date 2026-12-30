@@ -25,7 +25,6 @@ func NewListCommand() *cobra.Command {
 			if err != nil {
 				return errors.New(terminalText(err.Error()))
 			}
-			defer catchBrokenPipe()()
 			if asJSON {
 				if !utf8.ValidString(path) {
 					return errInvalidUTF8

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -60,10 +61,24 @@ func ParseReader(r io.Reader) ([]Target, error) {
 // entry is one logical command, preserving its backslash-newline pairs.
 type Inspection struct {
 	Targets         []Target
+	Declarations    []Declaration
 	HasIncludes     bool
 	HasConditionals bool
 	HasDynamicRules bool
 	HasExtraPrereqs bool
+}
+
+// Declaration keeps the owners of a shared recipe together in source order.
+// Unlike the target browser, a file-wide check also needs dot-prefixed recipes.
+type Declaration struct {
+	Names    []string
+	Commands []Command
+}
+
+// Command records the first physical line of a logical recipe command.
+type Command struct {
+	Line int
+	Text string
 }
 
 // Bound both the input (including continued lines) and the number of records
@@ -74,11 +89,23 @@ const (
 	maxSourceFields    = 200000
 )
 
-// InspectReader uses the same scanner as ParseReader without applying the
-// dependency filters or splitting continued commands used by the TUI and list.
+var errSourceFields = fmt.Errorf("input exceeds the %d prerequisite and recipe limit", maxSourceFields)
+
+// InspectReader retains logical commands and their owners in source order
+// alongside the named targets used for dependency inspection.
 func InspectReader(r io.Reader) (Inspection, error) {
+	return inspectReader(r, true)
+}
+
+// InspectTargetsReader keeps the graph view only. Dot-prefixed recipes and
+// their source locations need no storage or analysis budget for explain.
+func InspectTargetsReader(r io.Reader) (Inspection, error) {
+	return inspectReader(r, false)
+}
+
+func inspectReader(r io.Reader, keepDeclarations bool) (Inspection, error) {
 	var result Inspection
-	p := parser{inspection: &result}
+	p := parser{inspection: &result, keepDeclarations: keepDeclarations}
 	input := &io.LimitedReader{R: r, N: maxInspectionBytes + 1}
 	if err := p.parse(input); err != nil {
 		return Inspection{}, err
@@ -93,18 +120,16 @@ func InspectReader(r io.Reader) (Inspection, error) {
 func (p *parser) parse(r io.Reader) error {
 	p.prefix = "\t"
 	scanner := bufio.NewScanner(r)
-	first := true
+	nextLine := 1
 	for scanner.Scan() {
-		line := logicalLine(scanner)
-		if first {
+		p.line = nextLine
+		line, count := logicalLine(scanner)
+		nextLine += count
+		if p.line == 1 {
 			line = strings.TrimPrefix(line, "\uFEFF")
-			first = false
 		}
 		if err := p.parseLine(line); err != nil {
 			return err
-		}
-		if p.inspection != nil && p.fields > maxSourceFields {
-			return fmt.Errorf("input exceeds the %d prerequisite and recipe limit", maxSourceFields)
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -116,6 +141,11 @@ func (p *parser) parse(r io.Reader) error {
 
 type parser struct {
 	inspection       *Inspection
+	line             int
+	declaration      Declaration
+	keepDeclarations bool
+	declared         int
+	pendingSpecial   int
 	targets          []Target
 	current          []Target
 	recipe           []string
@@ -130,22 +160,45 @@ type parser struct {
 
 // Group continuations before looking for rules. A continued recipe line
 // can contain a colon and does not have to repeat the recipe prefix.
-func logicalLine(scanner *bufio.Scanner) string {
+func logicalLine(scanner *bufio.Scanner) (string, int) {
 	line := scanner.Text()
+	count := 1
 	var buf strings.Builder
 	for (len(line)-len(strings.TrimRight(line, "\\")))%2 == 1 && scanner.Scan() {
+		count++
 		buf.WriteString(line)
 		buf.WriteByte('\n')
 		line = scanner.Text()
 	}
 	if buf.Len() == 0 {
-		return line
+		return line, count
 	}
 	buf.WriteString(line)
-	return buf.String()
+	return buf.String(), count
+}
+
+// Only special Make targets can be metadata. Names such as .stamp and
+// .cache/output are ordinary file targets even when they have no recipe.
+func specialTarget(name string) bool {
+	switch name {
+	case ".PHONY", ".SUFFIXES", ".DEFAULT", ".PRECIOUS", ".INTERMEDIATE",
+		".NOTINTERMEDIATE", ".SECONDARY", ".SECONDEXPANSION", ".DELETE_ON_ERROR",
+		".IGNORE", ".LOW_RESOLUTION_TIME", ".SILENT", ".EXPORT_ALL_VARIABLES",
+		".NOTPARALLEL", ".ONESHELL", ".POSIX", ".WAIT":
+		return true
+	}
+	return false
 }
 
 func (p *parser) finishRule() {
+	if p.pendingSpecial != 0 {
+		p.declaration.Names = slices.DeleteFunc(p.declaration.Names, specialTarget)
+		p.pendingSpecial = 0
+	}
+	if len(p.declaration.Names) > 0 {
+		p.inspection.Declarations = append(p.inspection.Declarations, p.declaration)
+	}
+	p.declaration = Declaration{}
 	for i := range p.current {
 		p.current[i].Recipe = p.recipe
 	}
@@ -155,30 +208,45 @@ func (p *parser) finishRule() {
 	p.comment = commentInfo{}
 }
 
-func (p *parser) addRecipe(command string) {
+func (p *parser) addRecipe(command string) error {
 	p.comment = commentInfo{}
-	if len(p.current) == 0 {
-		return
+	if len(p.current) == 0 && len(p.declaration.Names) == 0 {
+		return nil
 	}
-	lines := strings.Split(command, "\n")
-	for i := 1; i < len(lines); i++ {
-		lines[i] = strings.TrimPrefix(lines[i], p.prefix)
-	}
-	if p.inspection != nil {
-		if strings.TrimSpace(command) != "" {
-			p.recipe = append(p.recipe, strings.Join(lines, "\n"))
-			p.fields++
+	if p.inspection == nil {
+		lines := strings.Split(command, "\n")
+		for i := 1; i < len(lines); i++ {
+			lines[i] = strings.TrimPrefix(lines[i], p.prefix)
 		}
-		return
+		p.recipe = append(p.recipe, lines...)
+		return nil
 	}
-	p.recipe = append(p.recipe, lines...)
+	if strings.TrimSpace(command) == "" {
+		return nil
+	}
+	if p.fields >= maxSourceFields {
+		return errSourceFields
+	}
+	// A special target counts as an owner once it has an explicit recipe.
+	if p.pendingSpecial != 0 {
+		if err := p.reserveNames(p.pendingSpecial); err != nil {
+			return err
+		}
+		p.pendingSpecial = 0
+	}
+	text := strings.ReplaceAll(command, "\n"+p.prefix, "\n")
+	p.recipe = append(p.recipe, text)
+	p.fields++
+	if p.keepDeclarations {
+		p.declaration.Commands = append(p.declaration.Commands, Command{Line: p.line, Text: text})
+	}
+	return nil
 }
 
 func (p *parser) parseLine(line string) error {
 	command, prefixed := strings.CutPrefix(line, p.prefix)
 	if prefixed && (p.inRule || p.defineDepth != 0) {
-		p.addRecipe(command)
-		return nil
+		return p.addRecipe(command)
 	}
 
 	// Fold directives separately. Inline recipes must retain the original
@@ -271,7 +339,7 @@ func (p *parser) startRule(names, body string) error {
 	if p.inspection != nil && evalCall.MatchString(body) {
 		p.inspection.HasDynamicRules = true
 	}
-	deps, err := parseDependencies(body, p.inspection != nil)
+	deps, err := p.parseDependencies(body)
 	if err != nil {
 		return err
 	}
@@ -280,8 +348,16 @@ func (p *parser) startRule(names, body string) error {
 		return err
 	}
 	if command != "" {
-		p.addRecipe(command)
+		return p.addRecipe(command)
 	}
+	return nil
+}
+
+func (p *parser) reserveNames(n int) error {
+	if p.declared+n > maxDeclarations {
+		return fmt.Errorf("input exceeds the %d declaration limit", maxDeclarations)
+	}
+	p.declared += n
 	return nil
 }
 
@@ -292,13 +368,24 @@ func (p *parser) addNames(names string, desc commentInfo, deps []string) error {
 		var name string
 		name, names = nextField(names, " \t")
 		name = unescapeName(name)
-		if name == "" || seen[name] || strings.HasPrefix(name, ".") {
+		dot := strings.HasPrefix(name, ".")
+		if name == "" || seen[name] || (dot && !p.keepDeclarations) {
 			continue
 		}
-		if p.inspection != nil && len(p.targets) >= maxDeclarations {
-			return fmt.Errorf("input exceeds the %d declaration limit", maxDeclarations)
+		if p.inspection != nil {
+			if specialTarget(name) {
+				p.pendingSpecial++
+			} else if err := p.reserveNames(1); err != nil {
+				return err
+			}
+		}
+		if p.keepDeclarations {
+			p.declaration.Names = append(p.declaration.Names, name)
 		}
 		seen[name] = true
+		if dot {
+			continue
+		}
 		p.targets = append(p.targets, Target{
 			Name:          name,
 			Description:   desc.text,
@@ -314,7 +401,8 @@ func (p *parser) addNames(names string, desc commentInfo, deps []string) error {
 // parseDependencies lists direct prerequisites that can be recognized
 // statically. Keep expressions together so their arguments cannot turn
 // into separate dependencies.
-func parseDependencies(body string, inspect bool) ([]string, error) {
+func (p *parser) parseDependencies(body string) ([]string, error) {
+	inspect := p.inspection != nil
 	var deps []string
 	for {
 		body = strings.TrimLeft(body, " \t")
@@ -325,14 +413,17 @@ func parseDependencies(body string, inspect bool) ([]string, error) {
 			body = body[1:]
 			continue
 		}
+		if inspect && p.fields+len(deps) >= maxSourceFields {
+			if p.fields != 0 {
+				return nil, errSourceFields
+			}
+			return nil, fmt.Errorf("input exceeds the %d prerequisite limit", maxSourceFields)
+		}
 		var field string
 		field, body = nextField(body, " \t|")
 		field = unescapeName(field)
 		if !inspect && skipDependency(field) {
 			continue
-		}
-		if inspect && len(deps) >= maxSourceFields {
-			return nil, fmt.Errorf("input exceeds the %d prerequisite limit", maxSourceFields)
 		}
 		deps = append(deps, field)
 	}

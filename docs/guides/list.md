@@ -33,7 +33,9 @@ The project configuration and all implicitly selected Makefiles must stay
 within the working directory tree. Relative symlinks within that tree work.
 Absolute symlinks and links leading outside the tree are rejected, including
 when `-f` names a link through an alias of the project directory or a path
-such as `../project/link`. To read an external file, specify its actual path.
+such as `../project/link`. To read an external file, use its direct absolute
+path or a path starting with `../`. Once lookup descends into an external
+directory, subsequent components cannot escape it through links or `..`.
 Inputs must be regular files. Configuration is limited to 1 MiB.
 
 ## Read the output

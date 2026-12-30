@@ -12,8 +12,22 @@ import (
 	"syscall"
 	"unicode/utf8"
 
+	"github.com/rshelekhov/lazymake/internal/cli/termguard"
+	"github.com/rshelekhov/lazymake/internal/inspect"
 	"github.com/spf13/cobra"
 )
+
+// ExitCode distinguishes a completed check above the threshold from a CLI error.
+func ExitCode(err error) int {
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, errCheckFailed):
+		return 2
+	default:
+		return 1
+	}
+}
 
 // FlagError also protects diagnostics produced before Cobra has identified
 // the inspection subcommand.
@@ -24,6 +38,11 @@ func FlagError(_ *cobra.Command, err error) error {
 // Execute preserves Cobra's standard help formatting while propagating
 // writes that its help callback cannot return to RunE.
 func Execute(root *cobra.Command) error {
+	// With 2>&1, printing the error after RunE returns can itself raise
+	// SIGPIPE. Keep the guard through Cobra's final diagnostic.
+	if termguard.IsInspection() {
+		defer catchBrokenPipe()()
+	}
 	help := root.HelpFunc()
 	var helpErr error
 	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
@@ -67,6 +86,15 @@ func validTargetText(name, description string, dependencies []string) bool {
 	return true
 }
 
+func validDiagnosticText(diagnostics []inspect.Diagnostic) bool {
+	for _, d := range diagnostics {
+		if !utf8.ValidString(d.Message) || !utf8.ValidString(d.Target) {
+			return false
+		}
+	}
+	return true
+}
+
 func writeJSON(w io.Writer, value any) error {
 	data, err := json.Marshal(value)
 	if err != nil {
@@ -89,6 +117,9 @@ func writeJSON(w io.Writer, value any) error {
 		escaped.Write(data)
 		data = escaped.Bytes()
 	}
-	_, err = w.Write(append(data, '\n'))
+	n, err := w.Write(append(data, '\n'))
+	if err == nil && n != len(data)+1 {
+		return io.ErrShortWrite
+	}
 	return err
 }

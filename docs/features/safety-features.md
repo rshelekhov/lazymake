@@ -1,6 +1,24 @@
 # Safety Features: Preventing Accidental Disasters
 
-lazymake protects you from accidentally running destructive commands by detecting dangerous patterns and requiring confirmation before execution.
+The interactive browser detects dangerous patterns and asks for confirmation
+before executing critical targets. You can also inspect recipes without running Make.
+
+## Static checks for developers and CI
+
+Use [`lazymake explain deploy`](../guides/explain.md) for a target and its
+prerequisites. [`lazymake check -f Makefile`](../guides/check.md) checks all
+recognized recipes in one file, including unreachable targets. Both commands
+use the built-in rules and context adjustments below. They run without
+prompting for confirmation or executing recipes.
+
+`check` reports each matching rule with its owner, source line and command.
+It exits with `2` for critical findings by default, `1` on error and `0` otherwise.
+`--fail-on warning` also fails on warnings. `--fail-on none` keeps the full report
+and disables threshold failures. See the [CI example](../guides/check.md#github-actions)
+for a way to log only counts. **Matched recipes may contain secrets.**
+
+Review diagnostics for skipped includes, unexpanded expressions and other
+limitations. An empty set of matches cannot establish that a target is safe to run.
 
 ## Visual Indicators
 
@@ -20,7 +38,7 @@ ALL TARGETS
 - **○ Critical (red)**: Commands that can cause irreversible damage (requires confirmation)
 - **○ Warning (yellow)**: Commands with potential side effects (executes immediately)
 - **○ Info (blue)**: Informational warnings about best practices
-- **No indicator**: Safe commands
+- **No indicator**: No matching safety rule
 
 ## Two-Column Layout
 
@@ -186,9 +204,10 @@ test-cleanup:
 
 ## Configuration
 
-These settings apply to the interactive browser. [`lazymake explain`](../guides/explain.md)
-always checks reachable recipes with the built-in rules and ignores project
-and global safety settings, including exclusions and custom rules.
+These settings apply to the interactive browser. `explain` and `check` always
+use all built-in rules. They ignore project and global `safety.enabled`,
+`exclude_targets`, `enabled_rules` and `custom_rules`. Use `-f Makefile` in CI
+to bypass configuration entirely, including the project’s choice of file.
 
 Create `.lazymake.yaml` in your project or home directory:
 

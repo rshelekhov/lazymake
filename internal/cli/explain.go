@@ -20,7 +20,7 @@ func NewExplainCommand() *cobra.Command {
 			"Recipes can contain secrets. Variables and includes are not expanded.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			path, source, err := readInspectionInput(cmd, makefile.InspectReader)
+			path, source, err := readInspectionInput(cmd, makefile.InspectTargetsReader)
 			if err != nil {
 				return errors.New(terminalText(err.Error()))
 			}
@@ -28,7 +28,6 @@ func NewExplainCommand() *cobra.Command {
 			if err != nil {
 				return errors.New(terminalText(err.Error()))
 			}
-			defer catchBrokenPipe()()
 			if asJSON {
 				return writeExplanationJSON(cmd.OutOrStdout(), report)
 			}
@@ -55,10 +54,8 @@ func writeExplanationJSON(w io.Writer, report inspect.Report) error {
 			}
 		}
 	}
-	for _, d := range report.Diagnostics {
-		if !utf8.ValidString(d.Message) || !utf8.ValidString(d.Target) {
-			return errInvalidUTF8
-		}
+	if !validDiagnosticText(report.Diagnostics) {
+		return errInvalidUTF8
 	}
 	return writeJSON(w, report)
 }
